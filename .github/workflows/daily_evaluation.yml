@@ -1,0 +1,56 @@
+name: Daily Quran Evaluation
+
+on:
+  schedule:
+    # Runs daily at 9:30 PM PKT (16:30 UTC)
+    - cron: '30 16 * * *'
+  workflow_dispatch: # Allows manual trigger from GitHub Actions tab
+
+jobs:
+  run-daily-evaluations:
+    name: Execute Daily Evaluations
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Python Dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Install Playwright & Linux Browser Dependencies
+        run: |
+          playwright install chromium --with-deps
+
+      - name: Restore Portal Login Session
+        run: |
+          mkdir -p state
+          echo '${{ secrets.PORTAL_AUTH_JSON }}' > state/auth.json
+
+      - name: Run Daily Evaluation Script
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          CI: "true"
+        run: |
+          chmod +x ./run_daily.sh
+          ./run_daily.sh
+
+      - name: Upload Run Artifacts (Reports & Screenshots)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: daily-run-${{ github.run_id }}
+          path: |
+            reports/
+            screenshots/
+            data/Daily_Evaluation.xlsx
+          retention-days: 14

@@ -1,0 +1,586 @@
+<!DOCTYPE html><html xmlns="http://www.w3.org/1999/xhtml"><head><title>
+	Student Manager - Mahad al zahra
+</title><meta http-equiv="Content-Type" content="text/html;charset=utf-8">
+<meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<link href="imgs/favicon.ico" type="image/x-icon" rel="icon">
+<link href="//fonts.googleapis.com/css?family=Open+Sans:400,300" rel="stylesheet" type="text/css"><link rel="stylesheet" href="css/font-awesome.min.css"><link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons"><link rel="stylesheet" href="css/bootstrap.min.css"><link rel="stylesheet" href="css/main.min.css" id="main-ace-style">
+<link rel="stylesheet" href="css/skins.min.css">
+<link rel="stylesheet" href="css/rtl.min.css">
+<!--[if lte IE 9]><link rel='stylesheet' href='css/part2.min.css' /><![endif]-->
+<!--[if lte IE 9]><link rel='stylesheet' href='css/ie.min.css' /><![endif]-->
+<!--[if lte IE 8]><script src='js/html5shiv.min.js'></script><script src='js/respond.min.js'></script><![endif]-->
+<script src="js/extra.min.js"></script>
+<script async="" src="https://www.googletagmanager.com/gtag/js?id=G-H5BZLJZW0B"></script><script>  window.dataLayer = window.dataLayer || [];  function gtag(){dataLayer.push(arguments);}gtag('js', new Date());gtag('config', 'G-H5BZLJZW0B');</script><link href="css/common.css" rel="stylesheet" type="text/css">
+        
+<style>
+.infobox-small .percentage {
+    font-size: 11px !important;
+}
+</style>
+<style type="text/css">
+#content input, select[disabled] {
+    background-color: #E8E8E8;
+    padding: 2px;
+    margin: 0 0 0 0;
+    
+}
+</style>
+<style type="text/css">
+table.dataTable thead th, table.dataTable thead td {
+    padding: 6px 4px 6px 4px !important;
+    border-bottom: 1px solid #111 !important;
+    font-size: 14px;
+    font-family: calibri;
+    background-color:#125F77;
+    color:#fff !important;
+    font-weight:400 !important;
+    text-align:center;
+}
+
+#gvCustomers tbody tr:hover {
+       background-color: #d8eaf9; transition: all 0.3s ease 0s;
+       cursor: pointer;
+   }
+ 
+   #gvCustomers tr.even:hover td.sorting_1 {
+       background-color: cadetblue;
+       cursor: pointer;
+   }
+ .grayc
+{
+	background-color:#e9afa5 !important;
+	
+} 
+ .StatusCol
+{
+	/*background-color:#e2bff2;*/
+	font-size:12px;
+	width:175px;
+}  
+.juzCol
+{
+	background-color:#d4ebf2;
+	text-align:center;
+	color:maroon;
+	width:38px;
+}
+.JadeedCol
+{
+	background-color:#bcf5bc;
+	text-align:center;
+}
+.juzMarksCol
+{
+	background-color:#d4ebf2;
+	text-align:center;
+	color:black;
+	width:38px;
+}
+</style>
+<style type="text/css">
+@media screen and (min-width: 768px) {
+.modal-dialog {
+   width: 73% !important;
+}
+}
+</style>
+
+
+
+
+    <style>
+        /* For Desktop View */
+@media screen and (min-width: 1024px) {
+  .box {
+  height:100vh;
+    }
+}
+ 
+/* For Tablet View */
+@media screen and (min-device-width: 768px)
+and (max-device-width: 1024px) {
+  .box {
+  height:100vh;
+    }
+}
+ 
+/* For Mobile Portrait View */
+@media screen and (max-device-width: 480px)
+and (orientation: portrait) {
+  .box {
+        height:100vh;
+    }
+}
+/*Surface Duo*/
+@media only screen and (min-device-width: 540px) and (max-device-width: 720px)
+{
+.box {
+        height:100vh;
+    }
+}
+
+.page-content {
+    background-color: #fff;
+    position: relative;
+    margin: 0;
+    padding: 0px 0px 0px !important; 
+}
+    </style>
+</head>
+<body class="no-skin">
+    <form method="post" action="./teacher_student_manager_new.aspx" id="form1">
+<div class="aspNetHidden">
+<input type="hidden" name="__VIEWSTATE" id="__VIEWSTATE" value="/wEPDwUKLTY3NDk5MDI5OA9kFgICAQ9kFgQCAQ9kFhQCAQ8PFgIeBFRleHQFATBkZAIFDw8WAh4ISW1hZ2VVcmwFPmh0dHBzOi8vYXNzZXRzLmVsZWFybmluZ3F1cmFuLmNvbS9tdW1pbl9waG90by9OVEEwTXpZNU9UVT0uanBnZGQCBw8PFgIfAAUabXVzdGFmYWhhaWRlcjUyM0BnbWFpbC5jb21kZAIND2QWAgIBDw8WAh8ABQE2ZGQCFQ8WAh4HVmlzaWJsZWcWAgIBDxYCHgRocmVmBVZodHRwczovL2NoYXQuZWxlYXJuaW5ncXVyYW4uY29tL2F1dGg/dXNlcklUUz1OVEEwTXpZNU9UVT0mdXNlclR5cGU9VkE9PSZkPU1Ea3hNVEl3TWpZPWQCFw9kFgYCAQ9kFgICAQ8WAh8DBaEBaHR0cHM6Ly90ZWFjaGVyLmVsZWFybmluZ3F1cmFuLmNvbS90ZWFjaGVyL2F1dGg/cGF0aD1cdGVhY2hlclxzY2hlZHVsZVxkaWFyeT9pZD0mdXNlck5hbWU9YlhWemRHRm1ZV2hoYVdSbGNqVXlNMEJuYldGcGJDNWpiMjA9JnB3ZD1uZGxFcG9YY2FtSHVldVkmZD1NRGt4TVRJd01qWT1kAgUPFgIfAmhkAgkPFgIfAmdkAhsPFgIfAmgWBAIBDxYCHwMFqwFodHRwczovL3RlYWNoZXIuZWxlYXJuaW5ncXVyYW4uY29tL3RlYWNoZXIvYXV0aD9wYXRoPVx0ZWFjaGVyXGlraHRlYmFhclxUb2RheUlraHRlYmFhcj9pZD0mdXNlck5hbWU9YlhWemRHRm1ZV2hoYVdSbGNqVXlNMEJuYldGcGJDNWpiMjA9JnB3ZD1uZGxFcG9YY2FtSHVldVkmZD1NRGt4TVRJd01qWT1kAgMPFgIfAwWtAWh0dHBzOi8vdGVhY2hlci5lbGVhcm5pbmdxdXJhbi5jb20vdGVhY2hlci9hdXRoP3BhdGg9XHRlYWNoZXJcaWtodGViYWFyXGZ1dHVyZS1pa2h0ZWJhYXI/aWQ9JnVzZXJOYW1lPWJYVnpkR0ZtWVdoaGFXUmxjalV5TTBCbmJXRnBiQzVqYjIwPSZwd2Q9bmRsRXBvWGNhbUh1ZXVZJmQ9TURreE1USXdNalk9ZAIdDxYCHwJoZAIhD2QWAgIBDxYCHwMFqQFodHRwczovL3RlYWNoZXIuZWxlYXJuaW5ncXVyYW4uY29tL3RlYWNoZXIvYXV0aD9wYXRoPVx0ZWFjaGVyXHN1cHBvcnRfbGl0ZVxwb3N0X3RpY2tldCZ1c2VyTmFtZT1iWFZ6ZEdGbVlXaGhhV1JsY2pVeU0wQm5iV0ZwYkM1amIyMD0mcHdkPXVJVXlkZWRjZGthc2hkZll1JmQ9TURreE1USXdNalk9ZAItD2QWAgIBDxYCHwMFlgFodHRwczovL3RlYWNoZXIuZWxlYXJuaW5ncXVyYW4uY29tL3RlYWNoZXIvYXV0aD9wYXRoPVx0ZWFjaGVyXGxlYXZlJnVzZXJOYW1lPWJYVnpkR0ZtWVdoaGFXUmxjalV5TTBCbmJXRnBiQzVqYjIwPSZwd2Q9dUlVeWRlZGNka2FzaGRmWXUmZD1NRGt4TVRJd01qWT1kAgUPFgIeA3NyYwWPAWh0dHBzOi8vd3d3LmVsZWFybmluZ3F1cmFuLmNvbS9OZXdFdmFsdWF0aW9uL1NlbGVjdFN0dWRlbnQvZmQ1NmY5OTU3OTE3ZDNhYjc4YjIxZWRmY2RhYzcyNTUvZWI0YTcwZGViNDY2ODEwZS9BLzMyMDdhNDYwNmE0MjhlMmY3OGIyMWVkZmNkYWM3MjU1ZGRNJenHmhX3tuaDTVj/Efyo3oz3VIJTDjg1hEEb3TCczw==" style="">
+</div>
+
+<div class="aspNetHidden">
+
+	<input type="hidden" name="__VIEWSTATEGENERATOR" id="__VIEWSTATEGENERATOR" value="86D4C425" style="">
+</div>
+        
+<!-- TOP NAVIGATION -->
+<div id="navbar" class="navbar navbar-default navbar-fixed-top" style="border:1px solid;border-color:#082a35;">
+	<script type="text/javascript">
+		try { ace.settings.check('navbar', 'fixed') } catch (e) { }
+		try { ace.settings.check('sidebar', 'fixed') } catch (e) { }
+	</script>
+
+	<div class="navbar-container" id="navbar-container">
+		<button class="pull-right navbar-toggle collapsed" type="button" data-toggle="collapse" data-target="#sidebar">
+			<span class="sr-only">Toggle sidebar</span>
+			<span class="icon-bar"></span>
+			<span class="icon-bar"></span>
+			<span class="icon-bar"></span>
+		</button>
+
+<div class="logo-in-nav pull-left">
+		        
+		    </div>
+		
+		<div class="navbar-buttons navbar-header pull-right  collapse navbar-collapse" role="navigation">
+			    <ul class="nav ace-nav">
+
+
+<li class="purple">
+							
+							<a href="t_lite_warning.aspx">
+								<i class="ace-icon fa fa-warning icon-animated-bell" style="color:White"></i>
+								<span class="badge badge-important">
+									<span id="Header1_lblWarningCount">0</span>
+								</span>
+							</a>
+
+							
+						</li>
+
+
+			        <li class="light-blue user-min">
+							<a data-toggle="dropdown" href="#" class="dropdown-toggle">
+							
+								
+								<img id="Header1_img" class="nav-user-photo" src="https://assets.elearningquran.com/mumin_photo/NTA0MzY5OTU=.jpg" style="border-width:1px;border-style:solid;">
+								<span class="user-info hidden-xs">
+									<small><span id="Header1_lblName">mustafahaider523@gmail.com</span></small>
+									
+								</span>
+
+								<i class="ace-icon fa fa-caret-down"></i>
+							</a>
+
+							<ul class="user-menu dropdown-menu-right dropdown-menu dropdown-yellow dropdown-caret dropdown-close">
+							    
+								<li>
+									<a href="t_change_pwd.aspx">
+										<i class="ace-icon fa fa-cog"></i>
+										Change Password
+									</a>
+								</li>
+
+								<li>
+									<a href="index.aspx">
+										<i class="ace-icon fa fa-user"></i>
+										Profile
+									</a>
+								</li>
+
+								<li class="divider"></li>
+
+								<li>
+									<a href="https://teachers.elearningquran.com/teacher/t_logout.aspx">
+										<i class="ace-icon fa fa-power-off"></i>
+										Logout
+									</a>
+								</li>
+							</ul>
+						</li>
+			    </ul>
+			</div>
+		    
+		    
+		
+
+			
+		
+		
+	</div><!-- /.navbar-container -->
+</div>
+
+<!-- Menu & Breadcums -->
+<div class="main-container" id="main-container">
+	<script type="text/javascript">try { ace.settings.check('main-container', 'fixed') } catch (e) { }</script>
+    <!-- Menu -->
+	<div id="sidebar" class="sidebar                     navbar-collapse collapse sidebar-fixed sidebar-scroll" style="background:#125F77 !important;">
+				<script type="text/javascript">
+					try{ace.settings.check('sidebar' , 'fixed')}catch(e){}
+				</script>
+	
+		<!-- /.sidebar-shortcuts -->
+		<div style="position: relative;"><div class="nav-wrap">
+		<div style="position: relative; top: 0px; transition: top 0.2s; -webkit-transition: top 0.2s;">
+		    <div style="padding-top:50px">
+		       
+		    </div>
+		<div style="position: relative;"><div class="nav-wrap" style="max-height: 727px;"><div style="position: relative; top: 0px; transition-property: top; transition-duration: 0.2s;"><ul class="nav nav-list">
+		    <li id="Header1_li_homePage" class="">
+				<a href="Index.aspx">
+					<i class="menu-icon fa fa-tachometer white"></i>
+					<span class="menu-text"> Home Page </span>
+				</a>
+
+				<b class="arrow"></b>
+			</li>
+			
+<li id="Header1_li_demos" class="hsub">	
+<a href="#" class="dropdown-toggle">
+<i class="menu-icon material-icons"> screen_share </i>
+							<span class="menu-text white"> Videos </span>
+
+							<b class="arrow fa fa-angle-down white"></b>
+						</a>
+
+						<b class="arrow"></b>
+
+						<ul class="submenu">
+							<li class="">
+								<a href="t_View_Demos.aspx">
+					            
+					            <i class="menu-icon fa fa-caret-right"> </i>
+							            <span class="menu-text white"> Demos
+							                <span class="badge badge-warning">
+								                <span id="Header1_lblDemoCount">6</span>
+								            </span>
+							            </span>
+							
+				            </a>
+
+				            <b class="arrow"></b>
+							</li>
+							
+							<li class="">
+								<a href="t_lite_surah_meanings.aspx">
+					                
+					                <i class="menu-icon fa fa-caret-right"> </i>
+							                <span class="menu-text white"> Surah Videos
+							                    
+							                </span>
+							
+				                </a>
+
+				                <b class="arrow"></b>
+							</li>
+						</ul>
+					
+					</li>
+
+
+			
+			<li id="Header1_li_mushaf" class="">
+						<a href="t_Mushaf_Eval_Student.aspx">
+							<i class="menu-icon fa fa-book white"></i>
+							<span class="menu-text white"> Mushaf </span>
+						</a>
+						<b class="arrow"></b>
+		  </li>
+           
+             <li id="Header1_li_gurfat_new" class="">
+               <a href="https://chat.elearningquran.com/auth?userITS=NTA0MzY5OTU=&amp;userType=VA==&amp;d=MDkxMTIwMjY=" id="Header1_lnk_gurfat_new" target="_blank">
+					<i class="menu-icon material-icons" style="font-size:20px;"> voice_chat </i>
+							<span class="menu-text white"> Gurfa Tahfeez</span>
+				</a>
+
+				<b class="arrow"></b>
+			</li>
+		     
+                    <li id="Header1_li_student_manager" class="hsub">
+						<a href="#" class="dropdown-toggle">
+							<i class="menu-icon fa fa-users white"></i>
+							<span class="menu-text white"> Student Manager </span>
+
+							<b class="arrow fa fa-angle-down white"></b>
+						</a>
+
+						<b class="arrow"></b>
+
+						<ul class="submenu">
+							<li id="Header1_li_my_diary" class="">
+								<a href="https://teacher.elearningquran.com/teacher/auth?path=\teacher\schedule\diary?id=&amp;userName=bXVzdGFmYWhhaWRlcjUyM0BnbWFpbC5jb20=&amp;pwd=ndlEpoXcamHueuY&amp;d=MDkxMTIwMjY=" id="Header1_lnk_my_diary" target="_blank">
+									<i class="menu-icon fa fa-caret-right"></i>
+									    My Diary
+								</a>
+
+								<b class="arrow"></b>
+							</li>
+							
+							<li id="Header1_li_student_List" class="">
+								<a href="teacher_student_manager_new.aspx">
+									<i class="menu-icon fa fa-caret-right"></i>
+									    My Student(s) List
+								</a>
+
+								<b class="arrow"></b>
+							</li>
+
+                           
+
+							
+							<li id="Header1_li_add_students" class="">
+								<a href="Teacher_Request_Students_Status.aspx">
+									<i class="menu-icon fa fa-caret-right"></i>
+									    Add Student(s)
+								</a>
+
+								<b class="arrow"></b>
+							</li>
+                            <li id="Header1_li_extensions" class="">
+								<a href="t_lite_Raza_Extension.aspx">
+									<i class="menu-icon fa fa-caret-right"></i>
+									   Tahfeez Raza Extension
+								</a>
+
+								<b class="arrow"></b>
+							</li>
+						</ul>
+					
+					</li>
+		    <li id="Header1_li_evaluation" class="">
+				<a href="Teacher_Eval_Lite_new.aspx">
+					<i class="menu-icon fa fa-pencil white"></i>
+					<span class="menu-text white"> Evaluation </span>
+				</a>
+
+				<b class="arrow"></b>
+			</li>
+			
+			
+			
+					
+					
+			<li id="Header1_li_taqdeem" class="hsub">
+						<a href="#" class="dropdown-toggle">
+							<i class="menu-icon fa fa-random white"></i>
+							<span class="menu-text white"> Taqdeem </span>
+
+							<b class="arrow fa fa-angle-down white"></b>
+						</a>
+
+						<b class="arrow"></b>
+
+						<ul class="submenu">
+							<li class="">
+								<a href="Teacher_taqdeem_lite.aspx">
+									<i class="menu-icon fa fa-caret-right"></i>
+									    Taqdeem
+								</a>
+
+								<b class="arrow"></b>
+							</li>
+							
+							<li class="">
+								<a href="teacher_taqdeem_history.aspx">
+									<i class="menu-icon fa fa-caret-right"></i>
+									    My Taqdeem List
+								</a>
+
+								<b class="arrow"></b>
+							</li>
+						</ul>
+					
+					</li>
+			
+			       
+			        
+			  <li id="Header1_li_support_ticket" class="hsub">
+						<a href="#" class="dropdown-toggle">
+							<i class="menu-icon fa fa-wrench white"></i>
+							<span class="menu-text white"> Support Ticket </span>
+
+							<b class="arrow fa fa-angle-down white"></b>
+						</a>
+
+						<b class="arrow"></b>
+
+						<ul class="submenu">
+							<li class="">
+								
+                                <a href="https://teacher.elearningquran.com/teacher/auth?path=\teacher\support_lite\post_ticket&amp;userName=bXVzdGFmYWhhaWRlcjUyM0BnbWFpbC5jb20=&amp;pwd=uIUydedcdkashdfYu&amp;d=MDkxMTIwMjY=" id="Header1_a_post_a_ticket">
+									<i class="menu-icon fa fa-caret-right"></i>
+									    Post A Ticket
+								</a>
+
+								<b class="arrow"></b>
+							</li>
+							
+							
+						</ul>
+					
+					</li>
+			  
+			         
+			<li id="Header1_li_Reports" class="">
+				<a href="t_lite_reports.aspx">
+					<i class="menu-icon fa fa-bar-chart white"></i>
+					<span class="menu-text white"> Reports </span>
+				</a>
+
+				<b class="arrow"></b>
+			</li>
+
+
+
+
+
+<li id="Header1_li_Weekly_Report" class="hsub">	
+<a href="#" class="dropdown-toggle">
+<i class="menu-icon fa fa-edit white"></i>
+							<span class="menu-text white"> Weekly Report </span>
+
+							<b class="arrow fa fa-angle-down white"></b>
+						</a>
+
+						<b class="arrow"></b>
+
+						<ul class="submenu">
+							<li class="">
+								<a href="t_lite_weekly_report.aspx">
+									<i class="menu-icon fa fa-caret-right"></i>
+									    Prev. Week Report
+								</a>
+
+								<b class="arrow"></b>
+							</li>
+							
+							<li class="">
+								<a href="t_lite_weekly_remarks.aspx">
+									<i class="menu-icon fa fa-caret-right"></i>
+									    Weekly Remarks
+								</a>
+
+								<b class="arrow"></b>
+							</li>
+						</ul>
+					
+					</li>
+
+<li id="Header1_li_PrintMonthlyForms" class="">
+				<a href="t_lite_print_formss.aspx">
+					<i class="menu-icon material-icons"> print </i>
+					<span class="menu-text white"> Print Forms</span>
+				</a>
+
+				<b class="arrow"></b>
+			</li>		
+
+<li id="Header1_li_enayat_withdrawal" class="">
+				<a href="t_lite_withdrawal_initiate.aspx">
+					<i class="menu-icon material-icons"> account_balance </i>
+					<span class="menu-text white"> Enayat Deposit</span>
+				</a>
+
+				<b class="arrow"></b>
+			</li>	
+
+<li id="Header1_li_Leave" class="">
+				<a href="https://teacher.elearningquran.com/teacher/auth?path=\teacher\leave&amp;userName=bXVzdGFmYWhhaWRlcjUyM0BnbWFpbC5jb20=&amp;pwd=uIUydedcdkashdfYu&amp;d=MDkxMTIwMjY=" id="Header1_li_leave_mng">
+					<i class="menu-icon material-icons"> event </i>
+					<span class="menu-text white"> Create Leaves </span>
+				</a>
+
+				<b class="arrow"></b>
+			</li>	
+
+	
+            			
+<li id="Header1_li_profile" class="">
+				<a href="index.aspx">
+					<i class="menu-icon fa fa-user white"></i>
+					<span class="menu-text white"> Profile </span>
+				</a>
+
+				<b class="arrow"></b>
+			</li>
+			<li class="">
+				<a href="https://teachers.elearningquran.com/teacher/t_logout.aspx">
+					<i class="menu-icon fa fa-sign-out yellow"></i>
+					<span class="menu-text yellow"> Logout </span>
+				</a>
+
+				<b class="arrow"></b>
+			</li>
+
+		</ul></div></div><div class="ace-scroll nav-scroll scroll-active"><div class="scroll-track" style="display: block; height: 727px;"><div class="scroll-bar" style="height: 692px; top: 0px; transition-property: top; transition-duration: 0.13s;"></div></div><div class="scroll-content" style="max-height: 727px;"><div style="height: 764px; width: 8px;"></div></div></div></div>
+		</div></div>
+		
+		<div class="ace-scroll nav-scroll"><div class="scroll-track" style="display: none;"><div class="scroll-bar" style="top: 0px; transition: top 0.13s; -webkit-transition: top 0.13s;"></div></div><div class="scroll-content" style=""><div></div></div></div></div><!-- /.nav-list -->
+
+		<div class="sidebar-toggle sidebar-collapse" id="sidebar-collapse" style="z-index: 1;">
+			<i class="ace-icon fa fa-angle-double-left" data-icon1="ace-icon fa fa-angle-double-left" data-icon2="ace-icon fa fa-angle-double-right"></i>
+		</div>
+  
+  
+  
+    </div>
+    <!-- Breadcums -->
+	<div class="main-content ">
+        
+
+        <div class="page-content">
+        <div class="page-content-area">
+        <div class="cell-pad col-sm-12 col-md-12 col-sm-12" style="padding:0px !important"> 
+            <div id="divTemp" class="col-lg-12 text-center" style="border:0px solid">
+                
+                <div>
+                    <span id="lblmsg" class="reqd"></span>
+                </div>
+            </div>
+                <iframe id="frame1" width="100%" style="height:100vh;border-right:0px solid #125F77;border-left:0px solid #125F77;border-bottom:0px solid #125F77;border-top:0px solid #125F77" src="https://www.elearningquran.com/NewEvaluation/SelectStudent/fd56f9957917d3ab78b21edfcdac7255/eb4a70deb466810e/A/3207a4606a428e2f78b21edfcdac7255"></iframe>
+        
+        </div>
+            
+    
+
+    
+</div><!-- /.page-content-area -->
+</div><!-- /.page-content -->
+</div><!-- /.main-content -->
+    <div class="footer">
+	    <div class="footer-inner">
+		    <div class="footer-content" style="border:1px solid;border-color:#082a35;background-color:#F0D05D;">
+			    <span>
+				    <span style="color:#125F77">Mahad al Zahra. All rights reserved. Ver 1.0</span>
+				    
+			    </span>
+		    </div>
+	    </div>
+    </div>
+
+    <a href="#" id="btn-scroll-up" class="btn-scroll-up btn btn-sm btn-inverse">
+	    <i class="ace-icon fa fa-angle-double-up icon-only bigger-110"></i>
+    </a>
+</div></form><!-- /.main-container -->
+ <!--[if !IE]> --><script src="js/jquery.min.js"></script><!-- <![endif]--><!--[if IE]><script src='//ajax.googleapis.com/ajax/libs/jquery/1.11.1/jquery.min.js'></script><![endif]--><!--[if lte IE 8]><script src='js/excanvas.min.js'></script><![endif]--><script src="js/bootstrap.min.js"></script><script src="js/jquery-ui.custom.min.js"></script><script src="js/elements.min.js"></script><script src="js/min.js"></script>
+ 
+
+
+</body></html>

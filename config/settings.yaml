@@ -1,0 +1,20 @@
+site:
+  base_url: "https://www.elearningquran.com/"
+  login_url: "https://www.elearningquran.com/Login.aspx"
+  manager_url: "https://teachers.elearningquran.com/teacher/Lite/teacher_student_manager_new.aspx"
+
+browser:
+  channel: chrome        # use installed Google Chrome
+  headless: false        # visible window so user can monitor
+  slow_mo_ms: 200        # polite delay between actions
+  default_timeout_ms: 15000
+
+run:
+  max_retries_per_student: 2
+  confirm_each_save: false     # set to true if you want to press enter before every student save
+  skip_if_already_completed: true
+
+validation:
+  marks_min: 1
+  marks_max: 10
+  its_length: 8
