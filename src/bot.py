@@ -74,7 +74,16 @@ class Bot:
 
         if is_logged_out:
             print("\n🔑 Portal session expired. Need to log in...")
-            p.goto(login_url)
+            p.goto("https://www.elearningquran.com/")
+            p.wait_for_timeout(1000)
+            try:
+                if p.locator(S.LOGIN_USERNAME).count() == 0:
+                    p.click("a.dropdown-toggle:has-text('Login')", timeout=5000)
+                    p.wait_for_timeout(500)
+                    p.click("a#Home_Menu_New_desk_teacher1_link", timeout=5000)
+                    p.wait_for_selector(S.LOGIN_USERNAME, timeout=10000)
+            except Exception:
+                p.goto(login_url)
             p.wait_for_timeout(1500)
 
             uname = os.environ.get("SITE_USERNAME", "").strip()
