@@ -1,6 +1,6 @@
 name: Daily Quran Evaluation
 
-on:
+'on':
   schedule:
     # Runs daily at 9:30 PM PKT (16:30 UTC)
     - cron: '30 16 * * *'
