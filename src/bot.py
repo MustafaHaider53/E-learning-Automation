@@ -254,7 +254,7 @@ class Bot:
         self.page.wait_for_timeout(600)
         swal = f.locator(S.SWAL_MODAL)
         if swal.count() > 0:
-            msg = swal.inner_text().lower()
+            msg = swal.first.inner_text().lower()
             if "first time" in msg or "evaluating this student for the first time" in msg:
                 self._confirm_swal(f)
                 self._ensure_on_student_list()
@@ -343,7 +343,7 @@ class Bot:
 
             swal = f.locator(S.SWAL_MODAL)
             if swal.count() > 0:
-                modal_text = swal.inner_text().lower()
+                modal_text = swal.first.inner_text().lower()
                 if "first time" in modal_text or "evaluating this student for the first time" in modal_text:
                     self._confirm_swal(f)
                     self._ensure_on_student_list()
@@ -381,7 +381,7 @@ class Bot:
             # Check for Marhala pending, first time, or regular confirmation
             swal = f.locator(S.SWAL_MODAL)
             if swal.count() > 0:
-                modal_text = swal.inner_text().lower()
+                modal_text = swal.first.inner_text().lower()
                 if "first time" in modal_text or "evaluating this student for the first time" in modal_text:
                     self._confirm_swal(f)
                     self._ensure_on_student_list()
@@ -410,11 +410,18 @@ class Bot:
                 self._ensure_on_student_list()
                 return "DONE (Murajaah submitted; Jadeed skipped per instruction)"
 
-            # Read Previous Hifz Entered from header
+            # Read Previous Hifz Entered from header (poll briefly to avoid reading "undefined" during AJAX load)
             prev_hifz_text = ""
-            prev_header = f.locator(S.PREVIOUS_HIFZ_HEADER)
-            if prev_header.count() > 0:
-                prev_hifz_text = prev_header.inner_text().strip()
+            for _ in range(6):
+                matches = f.locator(S.PREVIOUS_HIFZ_HEADER)
+                if matches.count() > 0:
+                    candidate = matches.last.inner_text().strip()
+                    if "undefined" not in candidate and len(candidate) > 20:
+                        prev_hifz_text = candidate
+                        break
+                    elif candidate:
+                        prev_hifz_text = candidate
+                self.page.wait_for_timeout(500)
 
             prev_pos = syllabus.parse_web_previous_hifz(prev_hifz_text)
             if prev_pos:
@@ -426,12 +433,12 @@ class Bot:
                 if cmp >= 0:
                     print(f"  ℹ️ Portal is already forward/matched ({prev_hifz_text}). Skipping Jadeed.")
                     skip_btn = f.locator(S.JADEED_SKIP)
-                    if skip_btn.count() > 0 and skip_btn.is_visible():
-                        skip_btn.click()
+                    if skip_btn.count() > 0 and skip_btn.first.is_visible():
+                        skip_btn.first.click()
                         self._confirm_swal(f)
                         self.page.wait_for_timeout(500)
                     self._ensure_on_student_list()
-                    return f"DONE (Jadeed skipped: portal already at/ahead of excel at Surah {web_surah_num}:{web_ayah})"
+                    return f"DONE (Jadeed skipped: portal already at/ahead of target at Surah {web_surah_num}:{web_ayah})"
 
                 # Scenario: Web is BACKWARD (cmp < 0) -> Advance to target max jadeed!
                 print(f"  ℹ️ Portal is backward ({prev_hifz_text}). Advancing to target {rec.jadeed_surat}:{rec.jadeed_ayah}...")
@@ -442,14 +449,15 @@ class Bot:
 
             j_mark = rec.jadeed_marks or 8
             star = f.locator(S.JADEED_RATE_STAR.format(mark=j_mark))
-            star.scroll_into_view_if_needed()
-            star.click()
+            if star.count() > 0:
+                star.first.scroll_into_view_if_needed()
+                star.first.click()
             self.page.wait_for_timeout(250)
 
             if self.cfg["run"].get("confirm_each_save"):
                 input(f">>> Press Enter to confirm save for ITS {rec.its}...")
 
-            f.locator(S.JADEED_SUBMIT).click()
+            f.locator(S.JADEED_SUBMIT).first.click()
             self._confirm_swal(f)
             self._ensure_on_student_list()
 
