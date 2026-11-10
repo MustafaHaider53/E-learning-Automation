@@ -8,6 +8,7 @@ from pathlib import Path
 from playwright.sync_api import FrameLocator, Page, sync_playwright
 
 from . import selectors as S
+from . import surahs
 from . import syllabus
 from .models import EntryAction, Status
 
@@ -142,11 +143,12 @@ class Bot:
             pass
         return text
 
-    def _set_jadeed_ayah(self, frame: FrameLocator, target_ayah: int):
+    def _set_jadeed_ayah(self, frame: FrameLocator, target_ayah: int | str):
         cur_loc = frame.locator(S.JADEED_AYAH_SELECTED)
         btn_down = frame.locator(S.JADEED_AYAH_DOWN)
         btn_up = frame.locator(S.JADEED_AYAH_UP)
 
+        target_ayah = int(target_ayah)
         cur_text = cur_loc.inner_text().strip()
         if not cur_text.isdigit():
             btn_down.click()
@@ -166,13 +168,15 @@ class Bot:
             self.page.wait_for_timeout(150)
             cur_text = cur_loc.inner_text().strip()
 
-    def _set_jadeed_surah(self, frame: FrameLocator, target_surah: str):
+    def _set_jadeed_surah(self, frame: FrameLocator, target_surah: str | int):
         cur_loc = frame.locator(S.JADEED_SURAH_SELECTED)
         btn_down = frame.locator(S.JADEED_SURAH_DOWN)
         btn_up = frame.locator(S.JADEED_SURAH_UP)
 
         cur_text = cur_loc.inner_text().strip().lower()
-        target_clean = re.sub(r"[^a-z]", "", target_surah.lower())
+        res = surahs.resolve(target_surah)
+        canonical_name = res[1] if res else str(target_surah)
+        target_clean = re.sub(r"[^a-z]", "", canonical_name.lower())
 
         if target_clean in re.sub(r"[^a-z]", "", cur_text):
             return
@@ -264,10 +268,31 @@ class Bot:
                 self._ensure_on_student_list()
                 return "SKIPPED (Evaluation already completed today on portal)"
 
-        # Wait for Attendance section
-        try:
-            f.locator(S.BTN_PRESENT).wait_for(timeout=10000)
-        except Exception:
+        # Determine which section we landed on: Attendance, Murajaah, or Jadeed
+        attendance_visible = False
+        murajaah_visible = False
+        jadeed_visible = False
+
+        for _ in range(20):
+            swal_now = f.locator(S.SWAL_MODAL)
+            if swal_now.count() > 0:
+                break
+            swal_page = self.page.locator(S.SWAL_MODAL)
+            if swal_page.count() > 0:
+                break
+
+            if f.locator(S.BTN_PRESENT).is_visible():
+                attendance_visible = True
+                break
+            if f.locator("button#button_murajahSubmit, .juz-selection-container").first.is_visible():
+                murajaah_visible = True
+                break
+            if f.locator(".surat-ayyat-container, div:has-text('Previous Hifz Entered')").first.is_visible():
+                jadeed_visible = True
+                break
+            self.page.wait_for_timeout(500)
+
+        if not (attendance_visible or murajaah_visible or jadeed_visible):
             swal_now = f.locator(S.SWAL_MODAL)
             if swal_now.count() > 0:
                 alert_text = self._confirm_swal(f)
@@ -281,131 +306,157 @@ class Bot:
             if f.locator("*:has-text('already completed'), *:has-text('already entered'), *:has-text('already evaluated')").count() > 0:
                 self._ensure_on_student_list()
                 return "SKIPPED (Evaluation already completed today on portal)"
-            raise
+            raise TimeoutError("Timed out waiting for student evaluation screen (Attendance, Murajaah, or Jadeed)")
 
-        # Check inline banner for first-time evaluation
-        if f.locator(S.FIRST_TIME_BANNER).count() > 0 or f.locator("*:has-text('evaluating this student for the first time')").count() > 0:
-            self._ensure_on_student_list()
-            return "SKIPPED (First time evaluation - skipped per instruction)"
-
-        # Non-present statuses
-        if rec.status == Status.ABSENT:
-            f.locator(S.BTN_ABSENT).click()
-            self._confirm_swal(f)
-            self._ensure_on_student_list()
-            return "DONE (Absent marked)"
-        if rec.status == Status.HOLIDAY:
-            f.locator(S.BTN_HOLIDAY).click()
-            self._confirm_swal(f)
-            self._ensure_on_student_list()
-            return "DONE (Holiday marked)"
-        if rec.status == Status.UZUR:
-            f.locator(S.BTN_UZUR).click()
-            self._confirm_swal(f)
-            self._ensure_on_student_list()
-            return "DONE (Uzur marked)"
-
-        # Present status -> Murajaah
-        f.locator(S.BTN_PRESENT).click()
-        self.page.wait_for_timeout(600)
-
-        # Check if first-time banner or modal appears after Present click
-        if f.locator(S.FIRST_TIME_BANNER).count() > 0 or f.locator("*:has-text('evaluating this student for the first time')").count() > 0:
-            self._ensure_on_student_list()
-            return "SKIPPED (First time evaluation - skipped per instruction)"
-
-        swal = f.locator(S.SWAL_MODAL)
-        if swal.count() > 0:
-            modal_text = swal.inner_text().lower()
-            if "first time" in modal_text or "evaluating this student for the first time" in modal_text:
-                self._confirm_swal(f)
+        # Section 1: Attendance
+        if attendance_visible:
+            # Check inline banner for first-time evaluation
+            if f.locator(S.FIRST_TIME_BANNER).count() > 0 or f.locator("*:has-text('evaluating this student for the first time')").count() > 0:
                 self._ensure_on_student_list()
                 return "SKIPPED (First time evaluation - skipped per instruction)"
 
-        f.locator(".juz-selection-container, button#button_murajahSubmit").first.wait_for(timeout=10000)
-
-        if not rec.murajaah:
-            f.locator(S.MURAJAAH_SKIP).click()
-            self.page.wait_for_timeout(500)
-        else:
-            for j_eval in rec.murajaah:
-                lbl = f.locator(S.MURAJAAH_JUZ_LABEL.format(juz=j_eval.juz))
-                lbl.scroll_into_view_if_needed()
-                lbl.click()
-                self.page.wait_for_timeout(200)
-
-                star = f.locator(S.MURAJAAH_RATE_STAR.format(mark=j_eval.marks, juz=j_eval.juz))
-                star.scroll_into_view_if_needed()
-                star.click()
-                self.page.wait_for_timeout(200)
-
-            f.locator(S.MURAJAAH_SUBMIT).click()
-            self.page.wait_for_timeout(1000)
-
-        # Check for Marhala pending, first time, or regular confirmation
-        swal = f.locator(S.SWAL_MODAL)
-        if swal.count() > 0:
-            modal_text = swal.inner_text().lower()
-            if "first time" in modal_text or "evaluating this student for the first time" in modal_text:
+            # Non-present statuses
+            if rec.status == Status.ABSENT:
+                f.locator(S.BTN_ABSENT).click()
                 self._confirm_swal(f)
                 self._ensure_on_student_list()
-                return "SKIPPED (First time evaluation - skipped per instruction)"
-            if "marhala" in modal_text or "ikhtebaar" in modal_text:
+                return "DONE (Absent marked)"
+            if rec.status == Status.HOLIDAY:
+                f.locator(S.BTN_HOLIDAY).click()
                 self._confirm_swal(f)
-                return "DONE (Murajaah submitted; Marhala Ikhtebaar pending - Jadeed skipped)"
+                self._ensure_on_student_list()
+                return "DONE (Holiday marked)"
+            if rec.status == Status.UZUR:
+                f.locator(S.BTN_UZUR).click()
+                self._confirm_swal(f)
+                self._ensure_on_student_list()
+                return "DONE (Uzur marked)"
+
+            # Present status -> Murajaah
+            f.locator(S.BTN_PRESENT).click()
+            self.page.wait_for_timeout(600)
+
+            # Check if first-time banner or modal appears after Present click
+            if f.locator(S.FIRST_TIME_BANNER).count() > 0 or f.locator("*:has-text('evaluating this student for the first time')").count() > 0:
+                self._ensure_on_student_list()
+                return "SKIPPED (First time evaluation - skipped per instruction)"
+
+            swal = f.locator(S.SWAL_MODAL)
+            if swal.count() > 0:
+                modal_text = swal.inner_text().lower()
+                if "first time" in modal_text or "evaluating this student for the first time" in modal_text:
+                    self._confirm_swal(f)
+                    self._ensure_on_student_list()
+                    return "SKIPPED (First time evaluation - skipped per instruction)"
+
+            try:
+                f.locator(".juz-selection-container, button#button_murajahSubmit").first.wait_for(timeout=10000)
+                murajaah_visible = True
+            except Exception:
+                if f.locator(".surat-ayyat-container, div:has-text('Previous Hifz Entered')").first.is_visible():
+                    jadeed_visible = True
+
+        # Section 2: Murajaah
+        if murajaah_visible:
+            if not rec.murajaah:
+                skip_btn = f.locator(S.MURAJAAH_SKIP)
+                if skip_btn.count() > 0 and skip_btn.is_visible():
+                    skip_btn.click()
+                    self.page.wait_for_timeout(500)
+            else:
+                for j_eval in rec.murajaah:
+                    lbl = f.locator(S.MURAJAAH_JUZ_LABEL.format(juz=j_eval.juz))
+                    lbl.scroll_into_view_if_needed()
+                    lbl.click()
+                    self.page.wait_for_timeout(200)
+
+                    star = f.locator(S.MURAJAAH_RATE_STAR.format(mark=j_eval.marks, juz=j_eval.juz))
+                    star.scroll_into_view_if_needed()
+                    star.click()
+                    self.page.wait_for_timeout(200)
+
+                f.locator(S.MURAJAAH_SUBMIT).click()
+                self.page.wait_for_timeout(1000)
+
+            # Check for Marhala pending, first time, or regular confirmation
+            swal = f.locator(S.SWAL_MODAL)
+            if swal.count() > 0:
+                modal_text = swal.inner_text().lower()
+                if "first time" in modal_text or "evaluating this student for the first time" in modal_text:
+                    self._confirm_swal(f)
+                    self._ensure_on_student_list()
+                    return "SKIPPED (First time evaluation - skipped per instruction)"
+                if "marhala" in modal_text or "ikhtebaar" in modal_text:
+                    self._confirm_swal(f)
+                    self._ensure_on_student_list()
+                    return "DONE (Murajaah submitted; Marhala Ikhtebaar pending - Jadeed skipped)"
+                self._confirm_swal(f)
+
+            try:
+                f.locator(".surat-ayyat-container, button:has-text('Submit'), div:has-text('Previous Hifz Entered')").first.wait_for(timeout=6000)
+                jadeed_visible = True
+            except Exception:
+                self._ensure_on_student_list()
+                return "DONE (Completed Murajaah; no Jadeed section displayed)"
+
+        # Section 3: Jadeed
+        if jadeed_visible or f.locator(".surat-ayyat-container, div:has-text('Previous Hifz Entered')").first.is_visible():
+            if rec.marhala_pending or not rec.jadeed_surat or not rec.jadeed_ayah:
+                skip_btn = f.locator(S.JADEED_SKIP)
+                if skip_btn.count() > 0 and skip_btn.is_visible():
+                    skip_btn.click()
+                    self._confirm_swal(f)
+                    self.page.wait_for_timeout(500)
+                self._ensure_on_student_list()
+                return "DONE (Murajaah submitted; Jadeed skipped per instruction)"
+
+            # Read Previous Hifz Entered from header
+            prev_hifz_text = ""
+            prev_header = f.locator(S.PREVIOUS_HIFZ_HEADER)
+            if prev_header.count() > 0:
+                prev_hifz_text = prev_header.inner_text().strip()
+
+            prev_pos = syllabus.parse_web_previous_hifz(prev_hifz_text)
+            if prev_pos:
+                web_surah_num, web_ayah = prev_pos
+                # Compare using Misri Quran Syllabus order
+                cmp = syllabus.compare_progress(web_surah_num, web_ayah, rec.jadeed_surat, rec.jadeed_ayah)
+
+                # Scenario: Web is FORWARD or MATCHED (cmp >= 0)
+                if cmp >= 0:
+                    print(f"  ℹ️ Portal is already forward/matched ({prev_hifz_text}). Skipping Jadeed.")
+                    skip_btn = f.locator(S.JADEED_SKIP)
+                    if skip_btn.count() > 0 and skip_btn.is_visible():
+                        skip_btn.click()
+                        self._confirm_swal(f)
+                        self.page.wait_for_timeout(500)
+                    self._ensure_on_student_list()
+                    return f"DONE (Jadeed skipped: portal already at/ahead of excel at Surah {web_surah_num}:{web_ayah})"
+
+                # Scenario: Web is BACKWARD (cmp < 0) -> Advance to target max jadeed!
+                print(f"  ℹ️ Portal is backward ({prev_hifz_text}). Advancing to target {rec.jadeed_surat}:{rec.jadeed_ayah}...")
+
+            # Step to target Surah & Ayah
+            self._set_jadeed_surah(f, rec.jadeed_surat)
+            self._set_jadeed_ayah(f, rec.jadeed_ayah)
+
+            j_mark = rec.jadeed_marks or 8
+            star = f.locator(S.JADEED_RATE_STAR.format(mark=j_mark))
+            star.scroll_into_view_if_needed()
+            star.click()
+            self.page.wait_for_timeout(250)
+
+            if self.cfg["run"].get("confirm_each_save"):
+                input(f">>> Press Enter to confirm save for ITS {rec.its}...")
+
+            f.locator(S.JADEED_SUBMIT).click()
             self._confirm_swal(f)
+            self._ensure_on_student_list()
 
-        # Jadeed Section
-        try:
-            f.locator(".surat-ayyat-container, button:has-text('Submit')").first.wait_for(timeout=6000)
-        except Exception:
-            return "DONE (Completed without Jadeed section)"
+            return f"DONE (Jadeed updated to {rec.jadeed_surat} Ayah {rec.jadeed_ayah})"
 
-        if rec.marhala_pending or not rec.jadeed_surat or not rec.jadeed_ayah:
-            f.locator(S.JADEED_SKIP).click()
-            self.page.wait_for_timeout(500)
-            return "DONE (Murajaah submitted; Jadeed skipped per instruction)"
-
-        # Read Previous Hifz Entered from header
-        prev_hifz_text = ""
-        prev_header = f.locator(S.PREVIOUS_HIFZ_HEADER)
-        if prev_header.count() > 0:
-            prev_hifz_text = prev_header.inner_text().strip()
-
-        prev_pos = syllabus.parse_web_previous_hifz(prev_hifz_text)
-        if prev_pos:
-            web_surah_num, web_ayah = prev_pos
-            # Compare using Misri Quran Syllabus order
-            cmp = syllabus.compare_progress(web_surah_num, web_ayah, rec.jadeed_surat, rec.jadeed_ayah)
-
-            # Scenario: Web is FORWARD or MATCHED (cmp >= 0)
-            if cmp >= 0:
-                print(f"  ℹ️ Portal is already forward/matched ({prev_hifz_text}). Skipping Jadeed.")
-                f.locator(S.JADEED_SKIP).click()
-                self.page.wait_for_timeout(500)
-                return f"DONE (Jadeed skipped: portal already at/ahead of excel at Surah {web_surah_num}:{web_ayah})"
-
-            # Scenario: Web is BACKWARD (cmp < 0) -> Advance to target max jadeed!
-            print(f"  ℹ️ Portal is backward ({prev_hifz_text}). Advancing to target {rec.jadeed_surat}:{rec.jadeed_ayah}...")
-
-        # Step to target Surah & Ayah
-        self._set_jadeed_surah(f, rec.jadeed_surat)
-        self._set_jadeed_ayah(f, rec.jadeed_ayah)
-
-        j_mark = rec.jadeed_marks or 8
-        star = f.locator(S.JADEED_RATE_STAR.format(mark=j_mark))
-        star.scroll_into_view_if_needed()
-        star.click()
-        self.page.wait_for_timeout(250)
-
-        if self.cfg["run"].get("confirm_each_save"):
-            input(f">>> Press Enter to confirm save for ITS {rec.its}...")
-
-        f.locator(S.JADEED_SUBMIT).click()
-        self._confirm_swal(f)
         self._ensure_on_student_list()
-
-        return f"DONE (Jadeed updated to {rec.jadeed_surat} Ayah {rec.jadeed_ayah})"
+        return "DONE"
 
     def screenshot(self, name: str) -> str:
         d = ROOT / "screenshots"

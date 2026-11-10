@@ -188,6 +188,24 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
             ayah_val = last_entry.get("ayah_number")
             # Default jadeed marks to first murajat marks or 8
             jadeed_marks_val = marks_list[0] if marks_list else 8
+        else:
+            # Fallback to most recent historical Jadeed across all time
+            # Enables the portal bot to advance if portal is behind the student's actual progress
+            hist_jadeed = query_supabase(
+                "jadeed_entries",
+                {
+                    "select": "id,surah_id,page_number,ayah_number,created_at,surahs(number,name_en)",
+                    "student_id": f"eq.{st_id}",
+                    "order": "activity_date.desc,created_at.desc",
+                    "limit": "1",
+                },
+            )
+            if hist_jadeed:
+                h = hist_jadeed[0]
+                surah_data = h.get("surahs") or {}
+                surat_val = surah_data.get("name_en") or surah_data.get("number")
+                ayah_val = h.get("ayah_number")
+                jadeed_marks_val = marks_list[0] if marks_list else 8
 
         records.append({
             "student_id": st_id,
