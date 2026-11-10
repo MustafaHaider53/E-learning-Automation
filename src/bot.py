@@ -126,16 +126,18 @@ class Bot:
             print(f"❌ Could not load student cards in frame. Current URL: {p.url}")
             raise
 
-    def _confirm_swal(self, frame: FrameLocator, timeout_ms: int = 5000) -> str:
+    def _confirm_swal(self, frame_or_page, timeout_ms: int = 5000) -> str:
         text = ""
         try:
-            modal = frame.locator(S.SWAL_MODAL)
+            modal = frame_or_page.locator(S.SWAL_MODAL)
             if modal.count() > 0:
-                text = modal.inner_text().strip()
-            btn = frame.locator(S.SWAL_CONFIRM)
-            btn.wait_for(timeout=timeout_ms)
-            btn.click()
-            self.page.wait_for_timeout(500)
+                text = modal.first.inner_text().strip()
+            for btn_sel in [S.SWAL_CONFIRM, "button.swal-button", ".swal2-confirm", "button:has-text('OK')", "button:has-text('Ok')"]:
+                btn = frame_or_page.locator(btn_sel)
+                if btn.count() > 0:
+                    btn.first.click()
+                    self.page.wait_for_timeout(500)
+                    break
         except Exception:
             pass
         return text
@@ -257,7 +259,7 @@ class Bot:
                 self._confirm_swal(f)
                 self._ensure_on_student_list()
                 return "SKIPPED (No class today alert)"
-            if "already completed" in msg or "already evaluated" in msg:
+            if "already completed" in msg or "already evaluated" in msg or "already entered" in msg:
                 self._confirm_swal(f)
                 self._ensure_on_student_list()
                 return "SKIPPED (Evaluation already completed today on portal)"
@@ -266,10 +268,19 @@ class Bot:
         try:
             f.locator(S.BTN_PRESENT).wait_for(timeout=10000)
         except Exception:
-            if swal.count() > 0:
+            swal_now = f.locator(S.SWAL_MODAL)
+            if swal_now.count() > 0:
                 alert_text = self._confirm_swal(f)
                 self._ensure_on_student_list()
                 return f"SKIPPED ({alert_text})"
+            swal_page = self.page.locator(S.SWAL_MODAL)
+            if swal_page.count() > 0:
+                alert_text = self._confirm_swal(self.page)
+                self._ensure_on_student_list()
+                return f"SKIPPED ({alert_text})"
+            if f.locator("*:has-text('already completed'), *:has-text('already entered'), *:has-text('already evaluated')").count() > 0:
+                self._ensure_on_student_list()
+                return "SKIPPED (Evaluation already completed today on portal)"
             raise
 
         # Check inline banner for first-time evaluation
