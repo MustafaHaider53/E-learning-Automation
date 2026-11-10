@@ -276,11 +276,11 @@ def update_excel_file(evaluations: List[Dict[str, Any]], target_date: Optional[s
             ws.cell(row=row_idx, column=4, value=status)
 
             if status == "present":
-                ws.cell(row=row_idx, column=5, value=matched_record["juz"])
-                ws.cell(row=row_idx, column=6, value=matched_record["juz_marks"])
-                ws.cell(row=row_idx, column=7, value=matched_record["surat"])
-                ws.cell(row=row_idx, column=8, value=matched_record["ayah"])
-                ws.cell(row=row_idx, column=9, value=matched_record["marks"])
+                ws.cell(row=row_idx, column=5, value=matched_record["juz"] or "")
+                ws.cell(row=row_idx, column=6, value=matched_record["juz_marks"] or "")
+                ws.cell(row=row_idx, column=7, value=matched_record["surat"] or "")
+                ws.cell(row=row_idx, column=8, value=matched_record["ayah"] or "")
+                ws.cell(row=row_idx, column=9, value=matched_record["marks"] or "")
                 print(f"  [+] {cell_its} {cell_name}: PRESENT | Juz: {matched_record['juz']} (Marks: {matched_record['juz_marks']}) | Jadeed: {matched_record['surat']} Ayah {matched_record['ayah']}")
             else:
                 ws.cell(row=row_idx, column=5, value=None)
