@@ -15,6 +15,7 @@ STUDENT_CONTAINER = "div:has(> button#arr_container{its})"
 EVALUATION_COMPLETED_DOT = "div.status div[title*='Evaluation Completed']"
 NO_CLASS_CONTAINER = "div#left_container{its}"
 NO_CLASS_CANCEL = "div#left_container{its} button.cancel"
+ALPHABET_ALL_BTN = "div.alphabox:has-text('ALL')"
 
 # --- Attendance Section ---
 BTN_PRESENT = "button.custom-btn[value='Present']"

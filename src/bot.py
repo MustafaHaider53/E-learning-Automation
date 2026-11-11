@@ -122,6 +122,7 @@ class Bot:
         try:
             self.frame.locator("button[id^='arr_container']").first.wait_for(timeout=25000)
             print("✅ Student Manager successfully loaded.")
+            self._select_all_alphabet_filter()
         except Exception as e:
             self.screenshot("student_manager_load_failed")
             print(f"❌ Could not load student cards in frame. Current URL: {p.url}")
@@ -188,6 +189,23 @@ class Bot:
             if target_clean in re.sub(r"[^a-z]", "", cur_text):
                 return
 
+    def _select_all_alphabet_filter(self):
+        """Clicks 'ALL' in the alphabet filter so every student card is visible."""
+        p = self.page
+        f = self.frame
+        if not f:
+            return
+        try:
+            all_btn = f.locator(S.ALPHABET_ALL_BTN)
+            if all_btn.count() > 0:
+                selected = f.locator("div.alphabox.alphaselected:has-text('ALL')")
+                if selected.count() == 0:
+                    print("  🔘 Clicking 'ALL' alphabet filter to display all students...")
+                    all_btn.last.click()
+                    p.wait_for_timeout(1500)
+        except Exception as e:
+            print(f"  ⚠️ Warning when clicking 'ALL' filter: {e}")
+
     def _ensure_on_student_list(self):
         """Ensure the browser is back on the student grid before processing the next student."""
         p = self.page
@@ -198,6 +216,7 @@ class Bot:
 
         try:
             if f.locator("button[id^='arr_container']").first.is_visible(timeout=1500):
+                self._select_all_alphabet_filter()
                 return
         except Exception:
             pass
@@ -209,6 +228,7 @@ class Bot:
                 home.first.click()
                 p.wait_for_timeout(1500)
                 if f.locator("button[id^='arr_container']").first.is_visible(timeout=3000):
+                    self._select_all_alphabet_filter()
                     return
         except Exception:
             pass
@@ -219,6 +239,7 @@ class Bot:
         p.wait_for_timeout(2000)
         self.frame = p.frame_locator(S.FRAME_STUDENT_MANAGER)
         self.frame.locator("button[id^='arr_container']").first.wait_for(timeout=20000)
+        self._select_all_alphabet_filter()
 
     def enter(self, act: EntryAction) -> str:
         rec = act.record
@@ -230,7 +251,10 @@ class Bot:
         # Guard 1: Student not on page
         btn = f.locator(S.STUDENT_BUTTON.format(its=rec.its))
         if btn.count() == 0:
-            return "NOT_FOUND_ON_PORTAL"
+            self._select_all_alphabet_filter()
+            btn = f.locator(S.STUDENT_BUTTON.format(its=rec.its))
+            if btn.count() == 0:
+                return "NOT_FOUND_ON_PORTAL"
 
         # Guard 2: Check if already completed today (green dot on card)
         container = f.locator(S.STUDENT_CONTAINER.format(its=rec.its))

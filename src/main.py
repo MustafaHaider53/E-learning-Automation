@@ -18,6 +18,7 @@ import yaml
 from dotenv import load_dotenv
 
 from . import loader, rules
+from .models import Status
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -28,6 +29,7 @@ def main() -> int:
     ap.add_argument("--date", default=None, help="Default date (YYYY-MM-DD) if missing in file")
     ap.add_argument("--dry-run", action="store_true", help="Validate and preview actions without opening browser")
     ap.add_argument("--only-failed", action="store_true", help="Only process pending or previously failed rows")
+    ap.add_argument("--mark-absent", action="store_true", help="Mark absent students on portal (default skips absent unless evening schedule)")
     args = ap.parse_args()
 
     cfg_path = ROOT / "config" / "settings.yaml"
@@ -44,6 +46,19 @@ def main() -> int:
     actions = [rules.decide(r) for r in records]
     run_date = args.date or (records[0].date if records else str(date.today()))
 
+    import os
+    allow_mark_absent = (
+        args.mark_absent
+        or os.getenv("MARK_ABSENT", "").lower() in ("1", "true", "yes")
+        or os.getenv("GITHUB_EVENT_NAME") == "schedule"
+    )
+
+    if not allow_mark_absent:
+        print("\nℹ️ Mode: Daytime / Manual Run -> Absent students will be SKIPPED.")
+        print("   (Absent students are only marked during the 9:30 PM PKT scheduled run or with --mark-absent)")
+    else:
+        print("\nℹ️ Mode: Evening Schedule / Finalize -> Absent students WILL be marked on the portal.")
+
     print(f"\n📋 Preview of {len(actions)} entries for {run_date}:\n")
     print(f"{'ITS':<10} {'Name':<22} {'Status':<10} {'Murajaah':<18} {'Jadeed':<22} {'Notes'}")
     print("-" * 92)
@@ -58,7 +73,10 @@ def main() -> int:
             j_str = f"P:{r.jadeed_page} ({r.jadeed_marks or 8}★)"
         else:
             j_str = "-"
-        notes_str = "; ".join(a.notes)
+        if not allow_mark_absent and r.status == Status.ABSENT:
+            notes_str = "Absent - will skip on portal during daytime run"
+        else:
+            notes_str = "; ".join(a.notes)
         print(f"{r.its:<10} {r.name[:21]:<22} {r.status.value:<10} {m_str:<18} {j_str:<22} {notes_str}")
 
     if args.dry_run:
@@ -93,6 +111,18 @@ def main() -> int:
             its = a.record.its
             name = a.record.name
             print(f"\nProcessing {name} ({its})...")
+
+            # In daytime/manual mode, skip absent students so they aren't marked absent prematurely
+            if not allow_mark_absent and a.record.status == Status.ABSENT:
+                result = "SKIPPED (Absent - skipped during daytime/manual run)"
+                print(f"  Result: {result}")
+                progress[its] = {
+                    "result": result,
+                    "status": a.record.status.value,
+                    "screenshot": "",
+                }
+                progress_file.write_text(json.dumps(progress, indent=2))
+                continue
 
             for attempt in range(retries + 1):
                 try:
