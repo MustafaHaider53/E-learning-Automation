@@ -171,14 +171,15 @@ class Bot:
                 pass
 
         # Force-remove modal overlays from DOM if still hanging
-        for target in [f, p]:
-            if target:
-                try:
-                    target.evaluate("""() => {
-                        document.querySelectorAll('.swal-overlay, .swal-modal, .swal2-container').forEach(el => el.remove());
-                    }""")
-                except Exception:
-                    pass
+        try:
+            p.evaluate("() => document.querySelectorAll('.swal-overlay, .swal-modal, .swal2-container').forEach(el => el.remove())")
+        except Exception:
+            pass
+        if f:
+            try:
+                f.locator("body").evaluate("el => document.querySelectorAll('.swal-overlay, .swal-modal, .swal2-container').forEach(el => el.remove())")
+            except Exception:
+                pass
 
         return text
 
@@ -256,62 +257,21 @@ class Bot:
     def _ensure_on_student_list(self):
         """Ensure the browser is cleanly back on the student grid before processing the next student."""
         p = self.page
-        f = self.frame
         mgr_url = self.cfg["site"]["manager_url"]
 
         # 1. Dismiss any lingering modals
         self._confirm_swal()
 
-        # 2. Check if an evaluation screen is currently open in the frame
-        on_eval_screen = False
-        if f:
-            try:
-                eval_selectors = [
-                    S.BTN_PRESENT,
-                    "button#button_murajahSubmit",
-                    ".juz-selection-container",
-                    ".surat-ayyat-container",
-                    "div:has-text('Previous Hifz Entered')",
-                ]
-                for sel in eval_selectors:
-                    loc = f.locator(sel)
-                    if loc.count() > 0 and loc.first.is_visible():
-                        on_eval_screen = True
-                        break
-            except Exception:
-                pass
+        # 2. Always re-navigate to manager_url to guarantee a 100% pristine clean slate
+        p.goto(mgr_url)
+        p.wait_for_timeout(1500)
+        self.frame = p.frame_locator(S.FRAME_STUDENT_MANAGER)
+        try:
+            self.frame.locator("button[id^='arr_container']").first.wait_for(timeout=20000)
+        except Exception:
+            pass
 
-        # 3. If on an evaluation screen, try clicking Home button
-        if on_eval_screen:
-            try:
-                home = f.locator("a[title='Home'], button:has(.fa-home)")
-                if home.count() > 0 and home.first.is_visible():
-                    home.first.click()
-                    p.wait_for_timeout(1500)
-            except Exception:
-                pass
-
-        # 4. Check if student cards are visible and NO evaluation screen is open
-        is_clean_grid = False
-        if f and not on_eval_screen:
-            try:
-                cards = f.locator("button[id^='arr_container']")
-                if cards.count() > 0 and cards.first.is_visible():
-                    is_clean_grid = True
-            except Exception:
-                pass
-
-        # 5. If not a clean grid, reload the student manager directly
-        if not is_clean_grid:
-            p.goto(mgr_url)
-            p.wait_for_timeout(2000)
-            self.frame = p.frame_locator(S.FRAME_STUDENT_MANAGER)
-            try:
-                self.frame.locator("button[id^='arr_container']").first.wait_for(timeout=20000)
-            except Exception:
-                pass
-
-        # 6. Always ensure 'ALL' alphabet filter is active
+        # 3. Always ensure 'ALL' alphabet filter is active
         self._select_all_alphabet_filter()
 
     def enter(self, act: EntryAction) -> str:
@@ -353,17 +313,21 @@ class Bot:
         if swal.count() > 0:
             msg = swal.first.inner_text().lower()
             if "first time" in msg or "evaluating this student for the first time" in msg:
-                self._confirm_swal(f)
+                self._confirm_swal()
                 self._ensure_on_student_list()
                 return "SKIPPED (First time evaluation - skipped per instruction)"
             if "no class" in msg or "class not found" in msg or "not scheduled" in msg:
-                self._confirm_swal(f)
+                self._confirm_swal()
                 self._ensure_on_student_list()
                 return "SKIPPED (No class today alert)"
             if "already completed" in msg or "already evaluated" in msg or "already entered" in msg:
-                self._confirm_swal(f)
+                self._confirm_swal()
                 self._ensure_on_student_list()
                 return "SKIPPED (Evaluation already completed today on portal)"
+            if "marhala" in msg or "ikhtebaar" in msg:
+                self._confirm_swal()
+                self._ensure_on_student_list()
+                return "SKIPPED (Marhala Ikhtebaar pending on portal - evaluation blocked by portal)"
 
         # Determine which section we landed on: Attendance, Murajaah, or Jadeed
         attendance_visible = False
@@ -392,13 +356,17 @@ class Bot:
         if not (attendance_visible or murajaah_visible or jadeed_visible):
             swal_now = f.locator(S.SWAL_MODAL)
             if swal_now.count() > 0:
-                alert_text = self._confirm_swal(f)
+                alert_text = self._confirm_swal()
                 self._ensure_on_student_list()
+                if "marhala" in alert_text.lower() or "ikhtebaar" in alert_text.lower():
+                    return "SKIPPED (Marhala Ikhtebaar pending on portal - evaluation blocked by portal)"
                 return f"SKIPPED ({alert_text})"
             swal_page = self.page.locator(S.SWAL_MODAL)
             if swal_page.count() > 0:
-                alert_text = self._confirm_swal(self.page)
+                alert_text = self._confirm_swal()
                 self._ensure_on_student_list()
+                if "marhala" in alert_text.lower() or "ikhtebaar" in alert_text.lower():
+                    return "SKIPPED (Marhala Ikhtebaar pending on portal - evaluation blocked by portal)"
                 return f"SKIPPED ({alert_text})"
             if f.locator("*:has-text('already completed'), *:has-text('already entered'), *:has-text('already evaluated')").count() > 0:
                 self._ensure_on_student_list()
