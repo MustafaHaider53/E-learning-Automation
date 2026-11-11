@@ -102,15 +102,17 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
         print("[!] No students returned from Supabase.")
         return []
 
-    # 2. Fetch today's listening sessions (Murajat)
-    sessions = query_supabase(
+    # 2. Fetch today's listening sessions (ALL modes: murajat, juzulhali, ...)
+    # Any session counts as attendance; only murajat sessions are entered as Murajaah Juz.
+    all_sessions = query_supabase(
         "listening_sessions",
         {
             "select": "id,student_id,mode,page_number,mistake_counts(manual_marks,talqeen,is_zero_marks)",
             "activity_date": f"eq.{date_str}",
-            "mode": "eq.murajat",
         },
     )
+    sessions = [s for s in all_sessions if s.get("mode") == "murajat"]
+    attended_ids = {s["student_id"] for s in all_sessions}
 
     # 3. Fetch today's Jadeed entries
     jadeed_entries = query_supabase(
@@ -152,7 +154,7 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
         st_jadeed = jadeed_by_student.get(st_id, [])
         is_no_jadeed = no_jadeed_map.get(st_id, False)
 
-        has_activity = bool(st_murajat or st_jadeed or is_no_jadeed)
+        has_activity = bool(st_id in attended_ids or st_jadeed or is_no_jadeed or st_id in no_jadeed_map)
 
         # Calculate Murajat Juz (Sipara) and Marks
         juz_list: List[int] = []
@@ -222,31 +224,60 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
     return records
 
 
-# Fallback Name Matching Keywords for the 18 Class Students
+# Portal roster: the 18 students on the eLearning portal (ITS + portal name + keywords
+# used to match the Supabase full_name, since Supabase has no ITS column).
 STUDENT_NAME_KEYWORDS = [
-    {"its": "40160362", "match": ["arwa", "ujjain"]},
-    {"its": "50183694", "match": ["amatullah", "ujjain"]},
-    {"its": "50488272", "match": ["amatullah", "darugar"]},
-    {"its": "50183034", "match": ["burhanuddin", "hamza", "ujjain"]},
-    {"its": "40160376", "match": ["burhanuddin", "murtaza", "burhani"]},
-    {"its": "40914078", "match": ["burhanuddin", "moiz", "burhani"]},
-    {"its": "50172041", "match": ["burhanuddin", "marvi"]},
-    {"its": "40160322", "match": ["burhanuddin", "master"]},
-    {"its": "40162143", "match": ["batool", "maimoon"]},
-    {"its": "40160347", "match": ["hussaina", "patan"]},
-    {"its": "40476180", "match": ["insiyah", "haryana"]},
-    {"its": "40909321", "match": ["insiyah", "rajkot"]},
-    {"its": "50488295", "match": ["insiya", "kerai"]},
-    {"its": "40160113", "match": ["kumail", "kapasi"]},
-    {"its": "50497904", "match": ["maria", "rasheed"]},
-    {"its": "40160307", "match": ["taha", "rassa"]},
-    {"its": "40904425", "match": ["zahra", "junagadh"]},
-    {"its": "40184379", "match": ["zahra", "terai"]},
+    {"its": "40160362", "name": "Arwa bai Ujjainwala", "match": ["arwa", "ujjain"]},
+    {"its": "50183694", "name": "Amatullah bai Ujjainwala", "match": ["amatullah", "ujjain"]},
+    {"its": "50488272", "name": "Amatullah bai Darugarwala", "match": ["amatullah", "darugar"]},
+    {"its": "50183034", "name": "Burhanuddin bhai Ujjainwala", "match": ["burhanuddin", "hamza", "ujjain"]},
+    {"its": "40160376", "name": "Burhanuddin Bhai Burhani", "match": ["burhanuddin", "murtaza", "burhani"]},
+    {"its": "40914078", "name": "Burhanuddin Bhai Burhani", "match": ["burhanuddin", "moiz", "burhani"]},
+    {"its": "50172041", "name": "Burhanuddin bhai Marvi", "match": ["burhanuddin", "marvi"]},
+    {"its": "40160322", "name": "Burhanuddin bhai Master", "match": ["burhanuddin", "master"]},
+    {"its": "40162143", "name": "Batool Bai Maimoon", "match": ["batool", "maimoon"]},
+    {"its": "40160347", "name": "Hussaina bai Patanwala", "match": ["hussaina", "patan"]},
+    {"its": "40476180", "name": "Insiyah Bai Haryanawala", "match": ["insiyah", "haryana"]},
+    {"its": "40909321", "name": "Insiyah bai Rajkotwala", "match": ["insiyah", "rajkot"]},
+    {"its": "50488295", "name": "Insiya bai Kerai", "match": ["insiya", "kerai"]},
+    {"its": "40160113", "name": "Kumail bhai Kapasi", "match": ["kumail", "kapasi"]},
+    {"its": "50497904", "name": "Maria bai Rasheed", "match": ["maria", "rasheed"]},
+    {"its": "40160307", "name": "Taha Bhai Rassawala", "match": ["taha", "rassa"]},
+    {"its": "40904425", "name": "Zahra bai Junagadhwala", "match": ["zahra", "junagadh"]},
+    {"its": "40184379", "name": "Zahra bai Teraiwala", "match": ["zahra", "terai"]},
 ]
+
+# Supabase students to ignore entirely (test accounts etc.)
+IGNORED_STUDENT_NAMES = {"test_student"}
+
+
+def _norm_name(name: str) -> str:
+    """Lowercase and drop spaces so 'Ujjain Wala' matches 'ujjain'."""
+    return "".join(str(name or "").lower().split())
+
+
+def _match_roster(full_name: str) -> Optional[Dict[str, Any]]:
+    n = _norm_name(full_name)
+    for kw in STUDENT_NAME_KEYWORDS:
+        if all(k in n for k in kw["match"]):
+            return kw
+    return None
+
+
+def _write_row(ws, row_idx: int, values: List[Any]) -> None:
+    # Always write "" (never None) so stale values from older runs are cleared
+    for col, val in enumerate(values, start=1):
+        ws.cell(row=row_idx, column=col, value="" if val is None else val)
 
 
 def update_excel_file(evaluations: List[Dict[str, Any]], target_date: Optional[str] = None) -> Path:
-    """Updates data/Daily_Evaluation.xlsx with today's evaluations."""
+    """Rebuilds data/Daily_Evaluation.xlsx with ALL Supabase students for the day.
+
+    - Students matched to the portal roster get their ITS (the bot will enter them).
+    - Supabase students not on the portal roster are listed with an EMPTY ITS
+      (kept for visibility; the loader skips rows without ITS).
+    - Portal roster students not found in Supabase are listed as absent.
+    """
     date_str = target_date or str(date.today())
 
     if not EXCEL_PATH.exists():
@@ -256,69 +287,65 @@ def update_excel_file(evaluations: List[Dict[str, Any]], target_date: Optional[s
     wb = openpyxl.load_workbook(EXCEL_PATH)
     ws = wb["Daily Evaluation"]
 
-    # Index evaluations by ITS and by keywords
-    by_its = {r["its"]: r for r in evaluations if r.get("its")}
+    # Clear all previous data rows (keep header in row 1)
+    if ws.max_row > 1:
+        ws.delete_rows(2, ws.max_row - 1)
 
-    updated_count = 0
-    # Iterate through rows in sheet (Row 1 is header)
-    for row_idx in range(2, ws.max_row + 1):
-        cell_its = str(ws.cell(row=row_idx, column=2).value or "").strip()
-        cell_name = str(ws.cell(row=row_idx, column=3).value or "").strip()
+    roster_hits: Dict[str, Dict[str, Any]] = {}
+    unmapped: List[Dict[str, Any]] = []
 
-        if not cell_its:
+    for ev in evaluations:
+        if ev["full_name"].strip().lower() in IGNORED_STUDENT_NAMES:
             continue
-
-        # Find matching student record
-        matched_record = by_its.get(cell_its)
-
-        if not matched_record:
-            # Try fuzzy keyword match
-            c_name_lower = cell_name.lower()
-            for kw in STUDENT_NAME_KEYWORDS:
-                if kw["its"] == cell_its or all(k in c_name_lower for k in kw["match"]):
-                    # Match against evaluations by name
-                    for ev in evaluations:
-                        ev_name = ev["full_name"].lower()
-                        if all(k in ev_name for k in kw["match"]):
-                            matched_record = ev
-                            break
-                    if matched_record:
-                        break
-
-        # Set date (Col 1)
-        ws.cell(row=row_idx, column=1, value=date_str)
-
-        if matched_record:
-            updated_count += 1
-            status = matched_record["status"]
-            ws.cell(row=row_idx, column=4, value=status)
-
-            if status == "present":
-                ws.cell(row=row_idx, column=5, value=matched_record["juz"] or "")
-                ws.cell(row=row_idx, column=6, value=matched_record["juz_marks"] or "")
-                ws.cell(row=row_idx, column=7, value=matched_record["surat"] or "")
-                ws.cell(row=row_idx, column=8, value=matched_record["ayah"] or "")
-                ws.cell(row=row_idx, column=9, value=matched_record["marks"] or "")
-                print(f"  [+] {cell_its} {cell_name}: PRESENT | Juz: {matched_record['juz']} (Marks: {matched_record['juz_marks']}) | Jadeed: {matched_record['surat']} Ayah {matched_record['ayah']}")
-            else:
-                ws.cell(row=row_idx, column=5, value=None)
-                ws.cell(row=row_idx, column=6, value=None)
-                ws.cell(row=row_idx, column=7, value=None)
-                ws.cell(row=row_idx, column=8, value=None)
-                ws.cell(row=row_idx, column=9, value=None)
-                print(f"  [-] {cell_its} {cell_name}: ABSENT (No recitation recorded today)")
+        its = ev.get("its") or ""
+        kw = None
+        if its:
+            kw = next((k for k in STUDENT_NAME_KEYWORDS if k["its"] == its), None)
+        if not kw:
+            kw = _match_roster(ev["full_name"])
+        if kw and kw["its"] not in roster_hits:
+            roster_hits[kw["its"]] = ev
         else:
-            # Student not in Supabase, mark absent as safe default
-            ws.cell(row=row_idx, column=4, value="absent")
-            ws.cell(row=row_idx, column=5, value=None)
-            ws.cell(row=row_idx, column=6, value=None)
-            ws.cell(row=row_idx, column=7, value=None)
-            ws.cell(row=row_idx, column=8, value=None)
-            ws.cell(row=row_idx, column=9, value=None)
-            print(f"  [?] {cell_its} {cell_name}: Not found in Supabase (marked absent)")
+            unmapped.append(ev)
+
+    def ev_values(its: str, name: str, ev: Dict[str, Any]) -> List[Any]:
+        if ev["status"] == "present":
+            return [date_str, its, name, "present", ev["juz"], ev["juz_marks"],
+                    ev["surat"], ev["ayah"], ev["marks"]]
+        return [date_str, its, name, "absent", None, None, None, None, None]
+
+    row_idx = 2
+    present = absent = 0
+
+    print("\n-- Portal students (will be entered on the website) --")
+    for kw in STUDENT_NAME_KEYWORDS:
+        ev = roster_hits.get(kw["its"])
+        if ev:
+            vals = ev_values(kw["its"], kw["name"], ev)
+            if ev["status"] == "present":
+                present += 1
+                print(f"  [+] {kw['its']} {kw['name']} ({ev['full_name']}): PRESENT | Juz: {ev['juz']} (Marks: {ev['juz_marks']}) | Jadeed: {ev['surat']} Ayah {ev['ayah']}")
+            else:
+                absent += 1
+                print(f"  [-] {kw['its']} {kw['name']} ({ev['full_name']}): ABSENT (no recitation recorded)")
+        else:
+            vals = [date_str, kw["its"], kw["name"], "absent", None, None, None, None, None]
+            absent += 1
+            print(f"  [?] {kw['its']} {kw['name']}: Not found in Supabase (marked absent)")
+        _write_row(ws, row_idx, vals)
+        row_idx += 1
+
+    if unmapped:
+        print("\n-- Supabase students NOT on portal roster (listed, no ITS -> not entered) --")
+        for ev in sorted(unmapped, key=lambda e: e["full_name"]):
+            _write_row(ws, row_idx, ev_values("", ev["full_name"], ev))
+            row_idx += 1
+            tag = "PRESENT" if ev["status"] == "present" else "ABSENT"
+            print(f"  [~] {ev['full_name']}: {tag} | Juz: {ev['juz']} | Jadeed: {ev['surat']} Ayah {ev['ayah']}")
 
     wb.save(EXCEL_PATH)
-    print(f"\n[OK] Successfully saved {updated_count} student evaluations to {EXCEL_PATH.name}")
+    print(f"\n[OK] Saved {row_idx - 2} rows to {EXCEL_PATH.name} "
+          f"(portal: {present} present / {absent} absent, not on portal: {len(unmapped)})")
     return EXCEL_PATH
 
 
