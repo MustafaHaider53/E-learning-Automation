@@ -128,20 +128,58 @@ class Bot:
             print(f"❌ Could not load student cards in frame. Current URL: {p.url}")
             raise
 
-    def _confirm_swal(self, frame_or_page, timeout_ms: int = 5000) -> str:
+    def _confirm_swal(self, frame_or_page=None, timeout_ms: int = 5000) -> str:
+        """Dismisses any SweetAlert modal (both in iframe and top page)."""
         text = ""
-        try:
-            modal = frame_or_page.locator(S.SWAL_MODAL)
-            if modal.count() > 0:
-                text = modal.first.inner_text().strip()
-            for btn_sel in [S.SWAL_CONFIRM, "button.swal-button", ".swal2-confirm", "button:has-text('OK')", "button:has-text('Ok')"]:
-                btn = frame_or_page.locator(btn_sel)
-                if btn.count() > 0:
-                    btn.first.click()
-                    self.page.wait_for_timeout(500)
-                    break
-        except Exception:
-            pass
+        p = self.page
+        f = self.frame
+
+        # Always check both iframe and top page
+        targets = []
+        if f:
+            targets.append(f)
+        if p and p not in targets:
+            targets.append(p)
+
+        for target in targets:
+            try:
+                modals = target.locator(".swal-modal, .swal2-modal, div.swal-overlay--show-modal")
+                if modals.count() > 0:
+                    for i in range(modals.count()):
+                        m = modals.nth(i)
+                        if m.is_visible():
+                            m_text = m.inner_text().strip()
+                            if m_text:
+                                text = m_text
+                            for btn_sel in [
+                                "button.swal-button--confirm",
+                                "button.swal-button",
+                                ".swal2-confirm",
+                                "button:has-text('OK')",
+                                "button:has-text('Ok')",
+                                ".swal-footer button",
+                            ]:
+                                btn = m.locator(btn_sel)
+                                if btn.count() > 0 and btn.first.is_visible():
+                                    btn.first.click(force=True)
+                                    p.wait_for_timeout(500)
+                                    break
+                            else:
+                                p.keyboard.press("Enter")
+                                p.wait_for_timeout(300)
+            except Exception:
+                pass
+
+        # Force-remove modal overlays from DOM if still hanging
+        for target in [f, p]:
+            if target:
+                try:
+                    target.evaluate("""() => {
+                        document.querySelectorAll('.swal-overlay, .swal-modal, .swal2-container').forEach(el => el.remove());
+                    }""")
+                except Exception:
+                    pass
+
         return text
 
     def _set_jadeed_ayah(self, frame: FrameLocator, target_ayah: int | str):
@@ -156,7 +194,7 @@ class Bot:
             self.page.wait_for_timeout(250)
             cur_text = cur_loc.inner_text().strip()
 
-        for _ in range(60):
+        for _ in range(200):
             if not cur_text.isdigit():
                 break
             val = int(cur_text)
@@ -166,7 +204,7 @@ class Bot:
                 btn_down.click()
             else:
                 btn_up.click()
-            self.page.wait_for_timeout(150)
+            self.page.wait_for_timeout(100)
             cur_text = cur_loc.inner_text().strip()
 
     def _set_jadeed_surah(self, frame: FrameLocator, target_surah: str | int):
@@ -182,9 +220,18 @@ class Bot:
         if target_clean in re.sub(r"[^a-z]", "", cur_text):
             return
 
-        for _ in range(35):
+        # Try scrolling down first
+        for _ in range(60):
             btn_down.click()
-            self.page.wait_for_timeout(200)
+            self.page.wait_for_timeout(150)
+            cur_text = cur_loc.inner_text().strip().lower()
+            if target_clean in re.sub(r"[^a-z]", "", cur_text):
+                return
+
+        # Fallback: try scrolling up if not found
+        for _ in range(120):
+            btn_up.click()
+            self.page.wait_for_timeout(150)
             cur_text = cur_loc.inner_text().strip().lower()
             if target_clean in re.sub(r"[^a-z]", "", cur_text):
                 return
@@ -207,38 +254,64 @@ class Bot:
             print(f"  ⚠️ Warning when clicking 'ALL' filter: {e}")
 
     def _ensure_on_student_list(self):
-        """Ensure the browser is back on the student grid before processing the next student."""
+        """Ensure the browser is cleanly back on the student grid before processing the next student."""
         p = self.page
         f = self.frame
-        if not f:
-            self.frame = p.frame_locator(S.FRAME_STUDENT_MANAGER)
-            f = self.frame
-
-        try:
-            if f.locator("button[id^='arr_container']").first.is_visible(timeout=1500):
-                self._select_all_alphabet_filter()
-                return
-        except Exception:
-            pass
-
-        # Try clicking Home button in the header
-        try:
-            home = f.locator("a[title='Home'], button:has(.fa-home)")
-            if home.count() > 0 and home.first.is_visible():
-                home.first.click()
-                p.wait_for_timeout(1500)
-                if f.locator("button[id^='arr_container']").first.is_visible(timeout=3000):
-                    self._select_all_alphabet_filter()
-                    return
-        except Exception:
-            pass
-
-        # Direct re-navigation as reliable fallback
         mgr_url = self.cfg["site"]["manager_url"]
-        p.goto(mgr_url)
-        p.wait_for_timeout(2000)
-        self.frame = p.frame_locator(S.FRAME_STUDENT_MANAGER)
-        self.frame.locator("button[id^='arr_container']").first.wait_for(timeout=20000)
+
+        # 1. Dismiss any lingering modals
+        self._confirm_swal()
+
+        # 2. Check if an evaluation screen is currently open in the frame
+        on_eval_screen = False
+        if f:
+            try:
+                eval_selectors = [
+                    S.BTN_PRESENT,
+                    "button#button_murajahSubmit",
+                    ".juz-selection-container",
+                    ".surat-ayyat-container",
+                    "div:has-text('Previous Hifz Entered')",
+                ]
+                for sel in eval_selectors:
+                    loc = f.locator(sel)
+                    if loc.count() > 0 and loc.first.is_visible():
+                        on_eval_screen = True
+                        break
+            except Exception:
+                pass
+
+        # 3. If on an evaluation screen, try clicking Home button
+        if on_eval_screen:
+            try:
+                home = f.locator("a[title='Home'], button:has(.fa-home)")
+                if home.count() > 0 and home.first.is_visible():
+                    home.first.click()
+                    p.wait_for_timeout(1500)
+            except Exception:
+                pass
+
+        # 4. Check if student cards are visible and NO evaluation screen is open
+        is_clean_grid = False
+        if f and not on_eval_screen:
+            try:
+                cards = f.locator("button[id^='arr_container']")
+                if cards.count() > 0 and cards.first.is_visible():
+                    is_clean_grid = True
+            except Exception:
+                pass
+
+        # 5. If not a clean grid, reload the student manager directly
+        if not is_clean_grid:
+            p.goto(mgr_url)
+            p.wait_for_timeout(2000)
+            self.frame = p.frame_locator(S.FRAME_STUDENT_MANAGER)
+            try:
+                self.frame.locator("button[id^='arr_container']").first.wait_for(timeout=20000)
+            except Exception:
+                pass
+
+        # 6. Always ensure 'ALL' alphabet filter is active
         self._select_all_alphabet_filter()
 
     def enter(self, act: EntryAction) -> str:
@@ -407,14 +480,14 @@ class Bot:
             if swal.count() > 0:
                 modal_text = swal.first.inner_text().lower()
                 if "first time" in modal_text or "evaluating this student for the first time" in modal_text:
-                    self._confirm_swal(f)
+                    self._confirm_swal()
                     self._ensure_on_student_list()
                     return "SKIPPED (First time evaluation - skipped per instruction)"
                 if "marhala" in modal_text or "ikhtebaar" in modal_text:
-                    self._confirm_swal(f)
+                    self._confirm_swal()
                     self._ensure_on_student_list()
-                    return "DONE (Murajaah submitted; Marhala Ikhtebaar pending - Jadeed skipped)"
-                self._confirm_swal(f)
+                    return "SKIPPED (Marhala Ikhtebaar pending on portal - evaluation blocked by portal)"
+                self._confirm_swal()
 
             try:
                 f.locator(".surat-ayyat-container, button:has-text('Submit'), div:has-text('Previous Hifz Entered')").first.wait_for(timeout=6000)
@@ -429,7 +502,7 @@ class Bot:
                 skip_btn = f.locator(S.JADEED_SKIP)
                 if skip_btn.count() > 0 and skip_btn.is_visible():
                     skip_btn.click()
-                    self._confirm_swal(f)
+                    self._confirm_swal()
                     self.page.wait_for_timeout(500)
                 self._ensure_on_student_list()
                 return "DONE (Murajaah submitted; Jadeed skipped per instruction)"
@@ -450,22 +523,25 @@ class Bot:
             prev_pos = syllabus.parse_web_previous_hifz(prev_hifz_text)
             if prev_pos:
                 web_surah_num, web_ayah = prev_pos
-                # Compare using Misri Quran Syllabus order
-                cmp = syllabus.compare_progress(web_surah_num, web_ayah, rec.jadeed_surat, rec.jadeed_ayah)
+                target_res = surahs.resolve(rec.jadeed_surat)
+                target_surah_num = target_res[0] if target_res else None
+                try:
+                    target_ayah_num = int(rec.jadeed_ayah)
+                except (ValueError, TypeError):
+                    target_ayah_num = None
 
-                # Scenario: Web is FORWARD or MATCHED (cmp >= 0)
-                if cmp >= 0:
-                    print(f"  ℹ️ Portal is already forward/matched ({prev_hifz_text}). Skipping Jadeed.")
+                # Only skip if the website is ALREADY at the exact target Surah and Ayah
+                if target_surah_num and target_ayah_num and web_surah_num == target_surah_num and web_ayah == target_ayah_num:
+                    print(f"  ℹ️ Portal is already at target ({prev_hifz_text}). Skipping Jadeed.")
                     skip_btn = f.locator(S.JADEED_SKIP)
                     if skip_btn.count() > 0 and skip_btn.first.is_visible():
                         skip_btn.first.click()
-                        self._confirm_swal(f)
+                        self._confirm_swal()
                         self.page.wait_for_timeout(500)
                     self._ensure_on_student_list()
-                    return f"DONE (Jadeed skipped: portal already at/ahead of target at Surah {web_surah_num}:{web_ayah})"
-
-                # Scenario: Web is BACKWARD (cmp < 0) -> Advance to target max jadeed!
-                print(f"  ℹ️ Portal is backward ({prev_hifz_text}). Advancing to target {rec.jadeed_surat}:{rec.jadeed_ayah}...")
+                    return f"DONE (Jadeed skipped: portal already at Surah {web_surah_num}:{web_ayah})"
+                else:
+                    print(f"  ℹ️ Portal currently at {web_surah_num}:{web_ayah}. Advancing to target {rec.jadeed_surat} Ayah {rec.jadeed_ayah}...")
 
             # Step to target Surah & Ayah
             self._set_jadeed_surah(f, rec.jadeed_surat)
@@ -482,7 +558,7 @@ class Bot:
                 input(f">>> Press Enter to confirm save for ITS {rec.its}...")
 
             f.locator(S.JADEED_SUBMIT).first.click()
-            self._confirm_swal(f)
+            self._confirm_swal()
             self._ensure_on_student_list()
 
             return f"DONE (Jadeed updated to {rec.jadeed_surat} Ayah {rec.jadeed_ayah})"
