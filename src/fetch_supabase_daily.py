@@ -224,7 +224,7 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
     return records
 
 
-# Verified roster of students from user with ITS numbers and whether they exist on the eLearning portal.
+# Verified roster of 22 students with ITS numbers. All 22 exist on the eLearning portal.
 ALL_STUDENTS_ROSTER = [
     {"its": "40160362", "name": "Arwa Zoeb Ujjainwala", "match": ["arwa", "ujjain"], "on_portal": True},
     {"its": "50488272", "name": "Amatullah Taha Darugarwala", "match": ["amatullah", "darugar"], "on_portal": True},
@@ -239,16 +239,15 @@ ALL_STUDENTS_ROSTER = [
     {"its": "40160113", "name": "Kumail Mufaddal Kapasi", "match": ["kumail", "kapasi"], "on_portal": True},
     {"its": "40160307", "name": "Taha Mu. Mufaddal Rassawala", "match": ["taha", "rassa"], "on_portal": True},
     {"its": "40184379", "name": "Zahra Mufaddal Hamid", "match": ["zahra", "hamid"], "on_portal": True},
-    # Software students NOT on the website portal (on_portal=False)
-    {"its": "50488279", "name": "Burhanuddin Ammar Dawoodi", "match": ["burhanuddin", "ammar", "dawoodi"], "on_portal": False},
-    {"its": "40905655", "name": "Malikulashter Moiz Kapasi", "match": ["malikulashter", "kapasi"], "on_portal": False},
-    {"its": "40160391", "name": "Insiya Yousuf Bhurya", "match": ["insiyah", "yousuf", "bhurya"], "on_portal": False},
-    {"its": "50488258", "name": "Burhanuddin Abbas Mandviwala", "match": ["burhanuddin", "abbas", "mandvi"], "on_portal": False},
-    {"its": "50181033", "name": "Saifuddin Hussain Multanwala", "match": ["saifuddin", "multan"], "on_portal": False},
-    {"its": "40160343", "name": "Ruqaiyah Ali Asghar Hazari", "match": ["ruqaiyah", "hazari"], "on_portal": False},
-    {"its": "40160310", "name": "Hussaina Mohammed Petiwala", "match": ["hussaina", "peti"], "on_portal": False},
-    {"its": "50488256", "name": "Insiyah Mufaddal Gheewala", "match": ["insiyah", "ghee"], "on_portal": False},
-    {"its": "50488270", "name": "Tasneem Shabbir Kutyanawala", "match": ["tasneem", "kutyana"], "on_portal": False},
+    {"its": "50488279", "name": "Burhanuddin Ammar Dawoodi", "match": ["burhanuddin", "ammar", "dawoodi"], "on_portal": True},
+    {"its": "40905655", "name": "Malikulashter Moiz Kapasi", "match": ["malikulashter", "kapasi"], "on_portal": True},
+    {"its": "40160391", "name": "Insiya Yousuf Bhurya", "match": ["insiyah", "yousuf", "bhurya"], "on_portal": True},
+    {"its": "50488258", "name": "Burhanuddin Abbas Mandviwala", "match": ["burhanuddin", "abbas", "mandvi"], "on_portal": True},
+    {"its": "50181033", "name": "Saifuddin Hussain Multanwala", "match": ["saifuddin", "multan"], "on_portal": True},
+    {"its": "40160343", "name": "Ruqaiyah Ali Asghar Hazari", "match": ["ruqaiyah", "hazari"], "on_portal": True},
+    {"its": "40160310", "name": "Hussaina Mohammed Petiwala", "match": ["hussaina", "peti"], "on_portal": True},
+    {"its": "50488256", "name": "Insiyah Mufaddal Gheewala", "match": ["insiyah", "ghee"], "on_portal": True},
+    {"its": "50488270", "name": "Tasneem Shabbir Kutyanawala", "match": ["tasneem", "kutyana"], "on_portal": True},
 ]
 
 # Quick lookups
