@@ -523,25 +523,21 @@ class Bot:
             prev_pos = syllabus.parse_web_previous_hifz(prev_hifz_text)
             if prev_pos:
                 web_surah_num, web_ayah = prev_pos
-                target_res = surahs.resolve(rec.jadeed_surat)
-                target_surah_num = target_res[0] if target_res else None
-                try:
-                    target_ayah_num = int(rec.jadeed_ayah)
-                except (ValueError, TypeError):
-                    target_ayah_num = None
+                # Compare using Misri Quran Syllabus progression (Phase 1: 114 down to 46, Phase 2: 1 up to 45)
+                cmp = syllabus.compare_progress(web_surah_num, web_ayah, rec.jadeed_surat, rec.jadeed_ayah)
 
-                # Only skip if the website is ALREADY at the exact target Surah and Ayah
-                if target_surah_num and target_ayah_num and web_surah_num == target_surah_num and web_ayah == target_ayah_num:
-                    print(f"  ℹ️ Portal is already at target ({prev_hifz_text}). Skipping Jadeed.")
+                # If website is already forward or matched (cmp >= 0), skip Jadeed
+                if cmp >= 0:
+                    print(f"  ℹ️ Portal is already forward/matched ({prev_hifz_text}). Skipping Jadeed.")
                     skip_btn = f.locator(S.JADEED_SKIP)
                     if skip_btn.count() > 0 and skip_btn.first.is_visible():
                         skip_btn.first.click()
                         self._confirm_swal()
                         self.page.wait_for_timeout(500)
                     self._ensure_on_student_list()
-                    return f"DONE (Jadeed skipped: portal already at Surah {web_surah_num}:{web_ayah})"
+                    return f"DONE (Jadeed skipped: portal already at/ahead of target at Surah {web_surah_num}:{web_ayah})"
                 else:
-                    print(f"  ℹ️ Portal currently at {web_surah_num}:{web_ayah}. Advancing to target {rec.jadeed_surat} Ayah {rec.jadeed_ayah}...")
+                    print(f"  ℹ️ Portal is backward ({prev_hifz_text}). Advancing to target {rec.jadeed_surat} Ayah {rec.jadeed_ayah}...")
 
             # Step to target Surah & Ayah
             self._set_jadeed_surah(f, rec.jadeed_surat)
