@@ -189,7 +189,7 @@ class Bot:
 
         return text
 
-    def _set_jadeed_ayah(self, frame: FrameLocator, target_ayah: int | str):
+    def _set_jadeed_ayah(self, frame: FrameLocator, target_ayah: int | str) -> int:
         cur_loc = frame.locator(S.JADEED_AYAH_SELECTED)
         btn_down = frame.locator(S.JADEED_AYAH_DOWN)
         btn_up = frame.locator(S.JADEED_AYAH_UP)
@@ -205,9 +205,12 @@ class Bot:
                 self.page.wait_for_timeout(200)
                 cur_text = cur_loc.inner_text().strip()
 
+        last_valid_val = int(cur_text) if cur_text.isdigit() else 1
+
         for _ in range(250):
             if cur_text.isdigit():
                 val = int(cur_text)
+                last_valid_val = val
                 if val == target_ayah:
                     break
                 if val < target_ayah:
@@ -215,10 +218,17 @@ class Bot:
                 else:
                     btn_up.click()
             else:
-                # If touched non-digit (e.g. 'Select'), nudge back to a number
+                # If touched non-digit (e.g. 'Select' at boundary), nudge back to valid number
                 btn_up.click()
+                self.page.wait_for_timeout(150)
+                cur_text = cur_loc.inner_text().strip()
+                if cur_text.isdigit():
+                    last_valid_val = int(cur_text)
+                break
             self.page.wait_for_timeout(100)
             cur_text = cur_loc.inner_text().strip()
+
+        return last_valid_val
 
     def _set_jadeed_surah(self, frame: FrameLocator, target_surah: str | int) -> bool:
         import unicodedata
@@ -550,15 +560,28 @@ class Bot:
             # Step to target Surah & Ayah
             surah_ok = self._set_jadeed_surah(f, rec.jadeed_surat)
             if not surah_ok:
-                self.screenshot(f"{rec.its}_surah_not_found")
-                skip_btn = f.locator(S.JADEED_SKIP)
-                if skip_btn.count() > 0 and skip_btn.first.is_visible():
-                    skip_btn.first.click()
-                    self._confirm_swal()
-                self._ensure_on_student_list()
-                return f"DONE (Murajaah submitted; Jadeed skipped: target Surah {rec.jadeed_surat} not on portal wheel)"
+                # Target surah is ahead in Supabase, but not reachable on portal wheel yet.
+                # Per user rule: advance current/closest available Surah to the max allowed (~1 page forward)
+                cur_surah_name = f.locator(S.JADEED_SURAH_SELECTED).inner_text().strip()
+                print(f"  ℹ️ Target Surah '{rec.jadeed_surat}' not on portal wheel yet. Advancing current Surah '{cur_surah_name}' to max allowed (~1 page forward)...")
+                actual_ayah = self._set_jadeed_ayah(f, 999)
 
-            self._set_jadeed_ayah(f, rec.jadeed_ayah)
+                j_mark = rec.jadeed_marks or 8
+                star = f.locator(S.JADEED_RATE_STAR.format(mark=j_mark))
+                if star.count() > 0:
+                    star.first.scroll_into_view_if_needed()
+                    star.first.click()
+                self.page.wait_for_timeout(250)
+
+                f.locator(S.JADEED_SUBMIT).first.click()
+                self.page.wait_for_timeout(1000)
+                self._confirm_swal()
+                self.page.wait_for_timeout(1000)
+                self._ensure_on_student_list()
+
+                return f"DONE (Portal backward: advanced {cur_surah_name} to max Ayah {actual_ayah} towards target {rec.jadeed_surat} A:{rec.jadeed_ayah})"
+
+            actual_ayah = self._set_jadeed_ayah(f, rec.jadeed_ayah)
 
             j_mark = rec.jadeed_marks or 8
             star = f.locator(S.JADEED_RATE_STAR.format(mark=j_mark))
@@ -576,7 +599,7 @@ class Bot:
             self.page.wait_for_timeout(1000)
             self._ensure_on_student_list()
 
-            return f"DONE (Jadeed updated to {rec.jadeed_surat} Ayah {rec.jadeed_ayah})"
+            return f"DONE (Jadeed updated to {rec.jadeed_surat} Ayah {actual_ayah})"
 
         self._ensure_on_student_list()
         return "DONE"
