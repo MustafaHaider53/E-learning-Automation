@@ -128,7 +128,7 @@ class Bot:
             print(f"❌ Could not load student cards in frame. Current URL: {p.url}")
             raise
 
-    def _confirm_swal(self, frame_or_page=None, timeout_ms: int = 5000) -> str:
+    def _confirm_swal(self, frame_or_page=None, timeout_ms: int = 5000, force_cleanup: bool = False) -> str:
         """Dismisses any SweetAlert modal (both in iframe and top page)."""
         text = ""
         p = self.page
@@ -143,7 +143,13 @@ class Bot:
 
         for target in targets:
             try:
-                modals = target.locator(".swal-modal, .swal2-modal, div.swal-overlay--show-modal")
+                # Give SweetAlert up to 1200ms to mount/fade-in if active
+                swal_loc = target.locator(".swal-modal, .swal2-modal, div.swal-overlay--show-modal")
+                try:
+                    swal_loc.first.wait_for(state="visible", timeout=1200)
+                except Exception:
+                    pass
+                modals = swal_loc
                 if modals.count() > 0:
                     for i in range(modals.count()):
                         m = modals.nth(i)
@@ -162,24 +168,24 @@ class Bot:
                                 btn = m.locator(btn_sel)
                                 if btn.count() > 0 and btn.first.is_visible():
                                     btn.first.click(force=True)
-                                    p.wait_for_timeout(500)
+                                    p.wait_for_timeout(600)
                                     break
                             else:
                                 p.keyboard.press("Enter")
-                                p.wait_for_timeout(300)
+                                p.wait_for_timeout(400)
             except Exception:
                 pass
 
-        # Force-remove modal overlays from DOM if still hanging
-        try:
-            p.evaluate("() => document.querySelectorAll('.swal-overlay, .swal-modal, .swal2-container').forEach(el => el.remove())")
-        except Exception:
-            pass
-        if f:
+        if force_cleanup:
             try:
-                f.locator("body").evaluate("el => document.querySelectorAll('.swal-overlay, .swal-modal, .swal2-container').forEach(el => el.remove())")
+                p.evaluate("() => document.querySelectorAll('.swal-overlay, .swal-modal, .swal2-container').forEach(el => el.remove())")
             except Exception:
                 pass
+            if f:
+                try:
+                    f.locator("body").evaluate("el => document.querySelectorAll('.swal-overlay, .swal-modal, .swal2-container').forEach(el => el.remove())")
+                except Exception:
+                    pass
 
         return text
 
@@ -192,50 +198,71 @@ class Bot:
         cur_text = cur_loc.inner_text().strip()
         if not cur_text.isdigit():
             btn_down.click()
-            self.page.wait_for_timeout(250)
+            self.page.wait_for_timeout(200)
             cur_text = cur_loc.inner_text().strip()
-
-        for _ in range(200):
             if not cur_text.isdigit():
-                break
-            val = int(cur_text)
-            if val == target_ayah:
-                break
-            if val < target_ayah:
-                btn_down.click()
+                btn_up.click()
+                self.page.wait_for_timeout(200)
+                cur_text = cur_loc.inner_text().strip()
+
+        for _ in range(250):
+            if cur_text.isdigit():
+                val = int(cur_text)
+                if val == target_ayah:
+                    break
+                if val < target_ayah:
+                    btn_down.click()
+                else:
+                    btn_up.click()
             else:
+                # If touched non-digit (e.g. 'Select'), nudge back to a number
                 btn_up.click()
             self.page.wait_for_timeout(100)
             cur_text = cur_loc.inner_text().strip()
 
-    def _set_jadeed_surah(self, frame: FrameLocator, target_surah: str | int):
+    def _set_jadeed_surah(self, frame: FrameLocator, target_surah: str | int) -> bool:
+        import unicodedata
+
+        def _norm_s(txt: str) -> str:
+            nfkd = unicodedata.normalize("NFKD", str(txt or ""))
+            ascii_txt = nfkd.encode("ascii", "ignore").decode("ascii").lower()
+            clean = re.sub(r"[^a-z0-9]", "", ascii_txt)
+            for prefix in ("al", "an", "at", "adh", "az", "as", "ar", "ad", "ash"):
+                if clean.startswith(prefix) and len(clean) > len(prefix) + 2:
+                    clean = clean[len(prefix):]
+                    break
+            return clean
+
         cur_loc = frame.locator(S.JADEED_SURAH_SELECTED)
         btn_down = frame.locator(S.JADEED_SURAH_DOWN)
         btn_up = frame.locator(S.JADEED_SURAH_UP)
 
-        cur_text = cur_loc.inner_text().strip().lower()
         res = surahs.resolve(target_surah)
         canonical_name = res[1] if res else str(target_surah)
-        target_clean = re.sub(r"[^a-z]", "", canonical_name.lower())
+        target_norm = _norm_s(canonical_name)
 
-        if target_clean in re.sub(r"[^a-z]", "", cur_text):
-            return
+        cur_text = cur_loc.inner_text().strip()
+        if target_norm and (target_norm in _norm_s(cur_text) or _norm_s(cur_text) in target_norm):
+            return True
 
         # Try scrolling down first
         for _ in range(60):
             btn_down.click()
             self.page.wait_for_timeout(150)
-            cur_text = cur_loc.inner_text().strip().lower()
-            if target_clean in re.sub(r"[^a-z]", "", cur_text):
-                return
+            cur_text = cur_loc.inner_text().strip()
+            if target_norm and (target_norm in _norm_s(cur_text) or _norm_s(cur_text) in target_norm):
+                return True
 
         # Fallback: try scrolling up if not found
         for _ in range(120):
             btn_up.click()
             self.page.wait_for_timeout(150)
-            cur_text = cur_loc.inner_text().strip().lower()
-            if target_clean in re.sub(r"[^a-z]", "", cur_text):
-                return
+            cur_text = cur_loc.inner_text().strip()
+            if target_norm and (target_norm in _norm_s(cur_text) or _norm_s(cur_text) in target_norm):
+                return True
+
+        print(f"  ⚠️ Warning: Could not select Surah '{target_surah}' (norm: {target_norm}); currently on '{cur_text}'")
+        return False
 
     def _select_all_alphabet_filter(self):
         """Clicks 'ALL' in the alphabet filter so every student card is visible."""
@@ -260,7 +287,7 @@ class Bot:
         mgr_url = self.cfg["site"]["manager_url"]
 
         # 1. Dismiss any lingering modals
-        self._confirm_swal()
+        self._confirm_swal(force_cleanup=True)
 
         # 2. Always re-navigate to manager_url to guarantee a 100% pristine clean slate
         p.goto(mgr_url)
@@ -424,12 +451,12 @@ class Bot:
         # Section 2: Murajaah
         if murajaah_visible:
             if not rec.murajaah:
-                skip_btn = f.locator(S.MURAJAAH_SKIP)
-                if skip_btn.count() > 0 and skip_btn.is_visible():
-                    skip_btn.click()
-                    self.page.wait_for_timeout(500)
-                    self._confirm_swal()
-                    self.page.wait_for_timeout(500)
+                skip_btn = f.locator("button.custom-btn:has-text('Skip'), div.juz-selection-container ~ div button:has-text('Skip')")
+                if skip_btn.count() > 0 and skip_btn.first.is_visible():
+                    skip_btn.first.click()
+                    self.page.wait_for_timeout(800)
+                    self._confirm_swal(f)
+                    self.page.wait_for_timeout(800)
             else:
                 for j_eval in rec.murajaah:
                     lbl = f.locator(S.MURAJAAH_JUZ_LABEL.format(juz=j_eval.juz))
@@ -521,7 +548,16 @@ class Bot:
                     print(f"  ℹ️ Portal is backward ({prev_hifz_text}). Advancing to target {rec.jadeed_surat} Ayah {rec.jadeed_ayah}...")
 
             # Step to target Surah & Ayah
-            self._set_jadeed_surah(f, rec.jadeed_surat)
+            surah_ok = self._set_jadeed_surah(f, rec.jadeed_surat)
+            if not surah_ok:
+                self.screenshot(f"{rec.its}_surah_not_found")
+                skip_btn = f.locator(S.JADEED_SKIP)
+                if skip_btn.count() > 0 and skip_btn.first.is_visible():
+                    skip_btn.first.click()
+                    self._confirm_swal()
+                self._ensure_on_student_list()
+                return f"FAILED (Could not select target Surah {rec.jadeed_surat} on portal)"
+
             self._set_jadeed_ayah(f, rec.jadeed_ayah)
 
             j_mark = rec.jadeed_marks or 8
@@ -535,7 +571,9 @@ class Bot:
                 input(f">>> Press Enter to confirm save for ITS {rec.its}...")
 
             f.locator(S.JADEED_SUBMIT).first.click()
+            self.page.wait_for_timeout(1000)
             self._confirm_swal()
+            self.page.wait_for_timeout(1000)
             self._ensure_on_student_list()
 
             return f"DONE (Jadeed updated to {rec.jadeed_surat} Ayah {rec.jadeed_ayah})"
