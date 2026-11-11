@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import difflib
 import re
+import unicodedata
 
 # (number, name, ayat_count)
 SURAHS: list[tuple[int, str, int]] = [
@@ -44,34 +45,56 @@ ALIASES: dict[str, int] = {
     "isra": 17, "kahaf": 18, "mominoon": 23, "muminoon": 23, "noor": 24, "shuara": 26,
     "ankaboot": 29, "room": 30, "sajda": 32, "yaseen": 36, "yasin": 36, "saad": 38, "momin": 40,
     "hamim sajdah": 41, "hamimsajdah": 41, "zukhruf": 43, "dukhan": 44, "jasiya": 45, "jathiya": 45,
-    "hujraat": 49, "zariyat": 51, "dhariyat": 51, "toor": 52, "rehman": 55, "waqia": 56,
-    "mujadila": 58, "mumtahina": 60, "jumua": 62, "jumma": 62, "munafiqoon": 63, "tahreem": 66,
-    "haaqqa": 69, "maarij": 70, "nooh": 71, "muzammil": 73, "muddassir": 74, "dahr": 76,
-    "nazi'at": 79, "naziat": 79, "abas": 80, "takweer": 81, "mutaffifeen": 83, "burooj": 85,
-    "aala": 87, "ghashiya": 88, "lail": 92, "inshirah": 94, "alamnashrah": 94, "teen": 95,
-    "zilzal": 99, "zilzaal": 99, "adiyaat": 100, "qaria": 101, "takasur": 102, "humaza": 104,
-    "feel": 105, "quraish": 106, "maaoon": 107, "kausar": 108, "kauthar": 108, "kafiroon": 109,
-    "lahab": 111, "tabbat": 111, "ikhlaas": 112, "naas": 114,
+    "ahqaf": 46, "fath": 48, "hujraat": 49, "hujurat": 49, "qaf": 50, "qaaf": 50,
+    "zariyat": 51, "dhariyat": 51, "toor": 52, "tur": 52,
+    "najm": 53, "najam": 53, "an-najm": 53, "al-najm": 53,
+    "qamar": 54, "al-qamar": 54, "rehman": 55, "waqia": 56,
+    "mujadila": 58, "mujadilah": 58, "hashr": 59, "mumtahina": 60, "mumtahanah": 60,
+    "jumua": 62, "jumma": 62, "munafiqoon": 63, "taghabun": 64, "talaq": 65, "tahreem": 66,
+    "tahrim": 66, "mulk": 67, "qalam": 68, "haaqqa": 69, "haqqah": 69, "maarij": 70,
+    "nooh": 71, "muzammil": 73, "muddassir": 74, "muddaththir": 74, "qiyamah": 75, "dahr": 76,
+    "insan": 76, "mursalat": 77, "naba": 78, "nazi'at": 79, "naziat": 79, "abas": 80,
+    "takweer": 81, "takwir": 81, "mutaffifeen": 83, "mutaffifin": 83, "inshiqaq": 84, "burooj": 85,
+    "buruj": 85, "tariq": 86, "aala": 87, "ala": 87, "ghashiya": 88, "ghashiyah": 88,
+    "fajr": 89, "balad": 90, "shams": 91, "lail": 92, "layl": 92, "duha": 93,
+    "inshirah": 94, "alamnashrah": 94, "sharh": 94, "teen": 95, "tin": 95,
+    "alaq": 96, "qadr": 97, "bayyinah": 98, "zilzal": 99, "zilzaal": 99,
+    "adiyaat": 100, "adiyat": 100, "qaria": 101, "qariah": 101, "takasur": 102, "takathur": 102,
+    "asr": 103, "humaza": 104, "humazah": 104, "feel": 105, "fil": 105, "quraish": 106,
+    "quraysh": 106, "maaoon": 107, "maun": 107, "kausar": 108, "kauthar": 108, "kawthar": 108,
+    "kafiroon": 109, "kafirun": 109, "nasr": 110, "lahab": 111, "tabbat": 111, "masad": 111,
+    "ikhlaas": 112, "ikhlas": 112, "falaq": 113, "naas": 114, "nas": 114,
 }
 
-_ARTICLE = re.compile(r"^(al|an|ar|as|at|ash|az|ad|adh|aal)")
 
-
-def _norm(s: str) -> str:
-    s = str(s or "").lower()
+def norm(s: str) -> str:
+    """Normalize a surah name for robust comparison across diacritics, macrons, and glitches."""
+    s = str(s or "").strip()
     # Map portal ASP.NET question-mark encoding glitches to correct Surah names
-    s = s.replace("?alaq", "talaq").replace("?ashr", "hashr").replace("?ur", "tur").replace("?ujurat", "hujurat")
-    s = re.sub(r"[^a-z ]", "", s).strip()
+    s = s.lower().replace("?alaq", "talaq").replace("?ashr", "hashr").replace("?ur", "tur").replace("?ujurat", "hujurat")
+    # Unicode NFKD decomposition: separates base letters from macrons/dots (e.g. Ṭ -> T + dot, ā -> a + macron)
+    s = unicodedata.normalize("NFKD", s)
+    s = s.encode("ascii", "ignore").decode("ascii").lower()
+    # Strip any remaining non-alphanumeric chars
+    s = re.sub(r"[^a-z0-9 ]", "", s).strip()
     s = re.sub(r"^(surah|surat|sura)\s*", "", s)
     s = s.replace(" ", "")
-    return _ARTICLE.sub("", s) or s
+    # Strip common Arabic definite article prefixes
+    for pfx in ("al", "an", "at", "ash", "az", "ad", "adh", "as", "ar", "aal"):
+        if s.startswith(pfx) and len(s) > len(pfx) + 2:
+            s = s[len(pfx):]
+            break
+    return s
 
+
+# For backward compatibility within this module
+_norm = norm
 
 _INDEX: dict[str, int] = {}
 for _n, _name, _ in SURAHS:
-    _INDEX[_norm(_name)] = _n
+    _INDEX[norm(_name)] = _n
 for _alias, _n in ALIASES.items():
-    _INDEX[_norm(_alias)] = _n
+    _INDEX[norm(_alias)] = _n
 
 
 def resolve(value: str | int) -> tuple[int, str, int] | None:
@@ -82,12 +105,11 @@ def resolve(value: str | int) -> tuple[int, str, int] | None:
     if s.isdigit():
         n = int(s)
         return SURAHS[n - 1] if 1 <= n <= 114 else None
-    key = _norm(s)
+    key = norm(s)
     if key in _INDEX:
         return SURAHS[_INDEX[key] - 1]
-    match = difflib.get_close_matches(key, _INDEX.keys(), n=1, cutoff=0.8)
+    match = difflib.get_close_matches(key, _INDEX.keys(), n=1, cutoff=0.75)
     return SURAHS[_INDEX[match[0]] - 1] if match else None
 
 
 assert len(SURAHS) == 114 and sum(c for *_, c in SURAHS) == 6236
-

@@ -206,8 +206,10 @@ class Bot:
                 cur_text = cur_loc.inner_text().strip()
 
         last_valid_val = int(cur_text) if cur_text.isdigit() else 1
+        no_change_count = 0
 
         for _ in range(250):
+            prev_text = cur_text
             if cur_text.isdigit():
                 val = int(cur_text)
                 last_valid_val = val
@@ -227,52 +229,136 @@ class Bot:
                 break
             self.page.wait_for_timeout(100)
             cur_text = cur_loc.inner_text().strip()
+            if cur_text == prev_text:
+                no_change_count += 1
+                if no_change_count >= 3:
+                    break
+            else:
+                no_change_count = 0
 
         return last_valid_val
 
-    def _set_jadeed_surah(self, frame: FrameLocator, target_surah: str | int) -> bool:
-        import unicodedata
+    def _set_jadeed_surah(self, frame: FrameLocator, target_surah: str | int) -> tuple[bool, str, int]:
+        """Navigate the Surah wheel to target_surah or the best available Surah towards target.
 
-        def _norm_s(txt: str) -> str:
-            nfkd = unicodedata.normalize("NFKD", str(txt or ""))
-            ascii_txt = nfkd.encode("ascii", "ignore").decode("ascii").lower()
-            clean = re.sub(r"[^a-z0-9]", "", ascii_txt)
-            for prefix in ("al", "an", "at", "adh", "az", "as", "ar", "ad", "ash"):
-                if clean.startswith(prefix) and len(clean) > len(prefix) + 2:
-                    clean = clean[len(prefix):]
-                    break
-            return clean
-
+        Returns (is_exact_match, selected_surah_name, selected_surah_no).
+        """
         cur_loc = frame.locator(S.JADEED_SURAH_SELECTED)
         btn_down = frame.locator(S.JADEED_SURAH_DOWN)
         btn_up = frame.locator(S.JADEED_SURAH_UP)
 
-        res = surahs.resolve(target_surah)
-        canonical_name = res[1] if res else str(target_surah)
-        target_norm = _norm_s(canonical_name)
+        target_res = surahs.resolve(target_surah)
+        if not target_res:
+            cur_text = cur_loc.inner_text().strip()
+            res = surahs.resolve(cur_text)
+            return (False, res[1] if res else cur_text, res[0] if res else 0)
 
-        cur_text = cur_loc.inner_text().strip()
-        if target_norm and (target_norm in _norm_s(cur_text) or _norm_s(cur_text) in target_norm):
-            return True
+        target_num, target_name, _ = target_res
+        target_rank = syllabus.syllabus_rank(target_num, 1)
 
-        # Try scrolling down first
-        for _ in range(60):
+        def _get_cur_surah() -> tuple[int, str] | None:
+            txt = cur_loc.inner_text().strip()
+            r = surahs.resolve(txt)
+            return (r[0], r[1]) if r else None
+
+        # Check initial surah on wheel
+        init_info = _get_cur_surah()
+        seen_surahs: dict[int, str] = {}
+        if init_info:
+            seen_surahs[init_info[0]] = init_info[1]
+            if init_info[0] == target_num:
+                return (True, target_name, target_num)
+
+        # Explore wheel in both directions (down and up) to find target or all available surahs
+        # 1. Scan down
+        no_change = 0
+        last_txt = cur_loc.inner_text().strip()
+        for _ in range(25):
             btn_down.click()
-            self.page.wait_for_timeout(150)
-            cur_text = cur_loc.inner_text().strip()
-            if target_norm and (target_norm in _norm_s(cur_text) or _norm_s(cur_text) in target_norm):
-                return True
+            self.page.wait_for_timeout(180)
+            cur_txt = cur_loc.inner_text().strip()
+            info = _get_cur_surah()
+            if info:
+                seen_surahs[info[0]] = info[1]
+                if info[0] == target_num:
+                    return (True, target_name, target_num)
+            if cur_txt == last_txt:
+                no_change += 1
+                if no_change >= 2:
+                    break
+            else:
+                no_change = 0
+            last_txt = cur_txt
 
-        # Fallback: try scrolling up if not found
-        for _ in range(120):
+        # 2. Scan up (scroll back up past start towards the other end)
+        no_change = 0
+        last_txt = cur_loc.inner_text().strip()
+        for _ in range(50):
             btn_up.click()
-            self.page.wait_for_timeout(150)
-            cur_text = cur_loc.inner_text().strip()
-            if target_norm and (target_norm in _norm_s(cur_text) or _norm_s(cur_text) in target_norm):
-                return True
+            self.page.wait_for_timeout(180)
+            cur_txt = cur_loc.inner_text().strip()
+            info = _get_cur_surah()
+            if info:
+                seen_surahs[info[0]] = info[1]
+                if info[0] == target_num:
+                    return (True, target_name, target_num)
+            if cur_txt == last_txt:
+                no_change += 1
+                if no_change >= 2:
+                    break
+            else:
+                no_change = 0
+            last_txt = cur_txt
 
-        print(f"  ⚠️ Warning: Could not select Surah '{target_surah}' (norm: {target_norm}); currently on '{cur_text}'")
-        return False
+        # If target was not found on the wheel, pick best available Surah towards target:
+        # Highest syllabus rank <= target_rank
+        valid_candidates = [
+            (s_no, s_name, syllabus.syllabus_rank(s_no, 1))
+            for s_no, s_name in seen_surahs.items()
+            if syllabus.syllabus_rank(s_no, 1) <= target_rank
+        ]
+
+        if valid_candidates:
+            best_no, best_name, _ = max(valid_candidates, key=lambda c: c[2])
+        elif seen_surahs:
+            best_no, best_name = min(
+                seen_surahs.items(),
+                key=lambda item: abs(syllabus.syllabus_rank(item[0], 1) - target_rank)
+            )
+        else:
+            info = _get_cur_surah()
+            return (False, info[1] if info else "", info[0] if info else 0)
+
+        # Navigate the wheel to best_no
+        cur_info = _get_cur_surah()
+        if cur_info and cur_info[0] == best_no:
+            print(f"  ℹ️ Target Surah '{target_name}' (Surah {target_num}) not on wheel. Selected best available '{best_name}' (Surah {best_no}).")
+            return (False, best_name, best_no)
+
+        # Scroll down to find best_no
+        for _ in range(25):
+            cur_info = _get_cur_surah()
+            if cur_info and cur_info[0] == best_no:
+                break
+            btn_down.click()
+            self.page.wait_for_timeout(180)
+
+        cur_info = _get_cur_surah()
+        if not (cur_info and cur_info[0] == best_no):
+            # Scroll up to find best_no
+            for _ in range(50):
+                cur_info = _get_cur_surah()
+                if cur_info and cur_info[0] == best_no:
+                    break
+                btn_up.click()
+                self.page.wait_for_timeout(180)
+
+        cur_info = _get_cur_surah()
+        final_name = cur_info[1] if cur_info else best_name
+        final_no = cur_info[0] if cur_info else best_no
+
+        print(f"  ℹ️ Target Surah '{target_name}' (Surah {target_num}) not on wheel. Selected best available '{final_name}' (Surah {final_no}).")
+        return (False, final_name, final_no)
 
     def _select_all_alphabet_filter(self):
         """Clicks 'ALL' in the alphabet filter so every student card is visible."""
@@ -558,12 +644,15 @@ class Bot:
                     print(f"  ℹ️ Portal is backward ({prev_hifz_text}). Advancing to target {rec.jadeed_surat} Ayah {rec.jadeed_ayah}...")
 
             # Step to target Surah & Ayah
-            surah_ok = self._set_jadeed_surah(f, rec.jadeed_surat)
-            if not surah_ok:
+            is_exact, actual_surah_name, actual_surah_no = self._set_jadeed_surah(f, rec.jadeed_surat)
+
+            # Wait for Ayah wheel to update to the selected Surah
+            self.page.wait_for_timeout(600)
+
+            if not is_exact:
                 # Target surah is ahead in Supabase, but not reachable on portal wheel yet.
-                # Per user rule: advance current/closest available Surah to the max allowed (~1 page forward)
-                cur_surah_name = f.locator(S.JADEED_SURAH_SELECTED).inner_text().strip()
-                print(f"  ℹ️ Target Surah '{rec.jadeed_surat}' not on portal wheel yet. Advancing current Surah '{cur_surah_name}' to max allowed (~1 page forward)...")
+                # Per user rule: advance best available Surah (e.g. An-Najm) to max allowed (~1 page forward)
+                print(f"  ℹ️ Target Surah '{rec.jadeed_surat}' not on wheel. Selected best available Surah '{actual_surah_name}' (Surah {actual_surah_no}). Advancing to max allowed Ayah...")
                 actual_ayah = self._set_jadeed_ayah(f, 999)
 
                 j_mark = rec.jadeed_marks or 8
@@ -579,7 +668,7 @@ class Bot:
                 self.page.wait_for_timeout(1000)
                 self._ensure_on_student_list()
 
-                return f"DONE (Portal backward: advanced {cur_surah_name} to max Ayah {actual_ayah} towards target {rec.jadeed_surat} A:{rec.jadeed_ayah})"
+                return f"DONE (Portal backward: advanced {actual_surah_name} to max Ayah {actual_ayah} towards target {rec.jadeed_surat} A:{rec.jadeed_ayah})"
 
             actual_ayah = self._set_jadeed_ayah(f, rec.jadeed_ayah)
 
@@ -599,7 +688,7 @@ class Bot:
             self.page.wait_for_timeout(1000)
             self._ensure_on_student_list()
 
-            return f"DONE (Jadeed updated to {rec.jadeed_surat} Ayah {actual_ayah})"
+            return f"DONE (Jadeed updated to {actual_surah_name} Ayah {actual_ayah})"
 
         self._ensure_on_student_list()
         return "DONE"
