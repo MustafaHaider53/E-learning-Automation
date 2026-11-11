@@ -556,7 +556,7 @@ class Bot:
                     skip_btn.first.click()
                     self._confirm_swal()
                 self._ensure_on_student_list()
-                return f"FAILED (Could not select target Surah {rec.jadeed_surat} on portal)"
+                return f"DONE (Murajaah submitted; Jadeed skipped: target Surah {rec.jadeed_surat} not on portal wheel)"
 
             self._set_jadeed_ayah(f, rec.jadeed_ayah)
 

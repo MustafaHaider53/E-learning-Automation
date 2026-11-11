@@ -58,7 +58,10 @@ _ARTICLE = re.compile(r"^(al|an|ar|as|at|ash|az|ad|adh|aal)")
 
 
 def _norm(s: str) -> str:
-    s = re.sub(r"[^a-z ]", "", s.lower()).strip()
+    s = str(s or "").lower()
+    # Map portal ASP.NET question-mark encoding glitches to correct Surah names
+    s = s.replace("?alaq", "talaq").replace("?ashr", "hashr").replace("?ur", "tur").replace("?ujurat", "hujurat")
+    s = re.sub(r"[^a-z ]", "", s).strip()
     s = re.sub(r"^(surah|surat|sura)\s*", "", s)
     s = s.replace(" ", "")
     return _ARTICLE.sub("", s) or s
