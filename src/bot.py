@@ -428,6 +428,8 @@ class Bot:
                 if skip_btn.count() > 0 and skip_btn.is_visible():
                     skip_btn.click()
                     self.page.wait_for_timeout(500)
+                    self._confirm_swal()
+                    self.page.wait_for_timeout(500)
             else:
                 for j_eval in rec.murajaah:
                     lbl = f.locator(S.MURAJAAH_JUZ_LABEL.format(juz=j_eval.juz))
@@ -444,6 +446,7 @@ class Bot:
                 self.page.wait_for_timeout(1000)
 
             # Check for Marhala pending, first time, or regular confirmation
+            self.page.wait_for_timeout(500)
             swal = f.locator(S.SWAL_MODAL)
             if swal.count() > 0:
                 modal_text = swal.first.inner_text().lower()
@@ -458,7 +461,7 @@ class Bot:
                 self._confirm_swal()
 
             try:
-                f.locator(".surat-ayyat-container, button:has-text('Submit'), div:has-text('Previous Hifz Entered')").first.wait_for(timeout=6000)
+                f.locator(".surat-ayyat-container, button:has-text('Submit'), div:has-text('Previous Hifz Entered')").first.wait_for(timeout=12000)
                 jadeed_visible = True
             except Exception:
                 self._ensure_on_student_list()
@@ -466,6 +469,16 @@ class Bot:
 
         # Section 3: Jadeed
         if jadeed_visible or f.locator(".surat-ayyat-container, div:has-text('Previous Hifz Entered')").first.is_visible():
+            # Check if Marhala modal popped up late
+            swal = f.locator(S.SWAL_MODAL)
+            if swal.count() > 0 and swal.first.is_visible():
+                modal_text = swal.first.inner_text().lower()
+                if "marhala" in modal_text or "ikhtebaar" in modal_text:
+                    self._confirm_swal()
+                    self._ensure_on_student_list()
+                    return "SKIPPED (Marhala Ikhtebaar pending on portal - evaluation blocked by portal)"
+                self._confirm_swal()
+
             if rec.marhala_pending or not rec.jadeed_surat or not rec.jadeed_ayah:
                 skip_btn = f.locator(S.JADEED_SKIP)
                 if skip_btn.count() > 0 and skip_btn.is_visible():
