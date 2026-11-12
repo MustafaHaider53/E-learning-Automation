@@ -10,7 +10,7 @@ from playwright.sync_api import FrameLocator, Page, sync_playwright
 from . import selectors as S
 from . import surahs
 from . import syllabus
-from .models import EntryAction, Status
+from .models import EntryAction, JuzEvaluation, Status
 
 ROOT = Path(__file__).resolve().parent.parent
 AUTH_STATE = ROOT / "state" / "auth.json"
