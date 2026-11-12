@@ -103,7 +103,7 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
         return []
 
     # 2. Fetch today's listening sessions (ALL modes: murajat, juzulhali, ...)
-    # Any session counts as attendance; only murajat sessions are entered as Murajaah Juz.
+    # Both murajat and juzulhali modes represent evaluated Juz for the student.
     all_sessions = query_supabase(
         "listening_sessions",
         {
@@ -111,7 +111,7 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
             "activity_date": f"eq.{date_str}",
         },
     )
-    sessions = [s for s in all_sessions if s.get("mode") == "murajat"]
+    sessions = [s for s in all_sessions if s.get("mode") in ("murajat", "juzulhali")]
     attended_ids = {s["student_id"] for s in all_sessions}
 
     # 3. Fetch today's Jadeed entries
@@ -159,20 +159,28 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
         # Calculate Murajat Juz (Sipara) and Marks
         juz_list: List[int] = []
         marks_list: List[int] = []
+        seen_juz: set[int] = set()
         for sess in st_murajat:
             p_num = sess.get("page_number")
             if p_num is not None:
-                juz_list.append(int(p_num))
+                j_int = int(p_num)
                 # Calculate marks
                 mc = sess.get("mistake_counts") or {}
                 if isinstance(mc, list) and mc:
                     mc = mc[0]
                 manual_m = mc.get("manual_marks")
                 if manual_m is not None:
-                    marks_list.append(max(1, min(10, int(round(float(manual_m))))))
+                    calc_marks = max(1, min(10, int(round(float(manual_m)))))
                 else:
                     talqeen = int(mc.get("talqeen") or 0)
                     calc_marks = max(1, min(10, int(round(10 - 0.5 * talqeen))))
+
+                if j_int in seen_juz:
+                    idx = juz_list.index(j_int)
+                    marks_list[idx] = calc_marks
+                else:
+                    seen_juz.add(j_int)
+                    juz_list.append(j_int)
                     marks_list.append(calc_marks)
 
         juz_str = ", ".join(str(j) for j in juz_list) if juz_list else None

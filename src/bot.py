@@ -413,8 +413,11 @@ class Bot:
                 return "NOT_FOUND_ON_PORTAL"
 
         # Guard 2: Check if already completed today (green dot on card)
+        # Only skip if status is NOT present. If student is present with evaluation records today,
+        # we attempt to click through because they may need attendance updated or portal may accept today's entry.
+        # If the portal truly rejects entry, Guard 4 (swal modal) catches "already completed" cleanly.
         container = f.locator(S.STUDENT_CONTAINER.format(its=rec.its))
-        if self.cfg["run"].get("skip_if_already_completed", True):
+        if self.cfg["run"].get("skip_if_already_completed", True) and rec.status != Status.PRESENT:
             if container.locator(S.EVALUATION_COMPLETED_DOT).count() > 0:
                 return "SKIPPED (Evaluation already completed today on portal)"
 
@@ -554,19 +557,69 @@ class Bot:
                     self._confirm_swal(f)
                     self.page.wait_for_timeout(800)
             else:
+                # Phase 1: Click all Juz buttons required / recited
+                selected_juz_list: list[JuzEvaluation] = []
                 for j_eval in rec.murajaah:
                     lbl = f.locator(S.MURAJAAH_JUZ_LABEL.format(juz=j_eval.juz))
-                    lbl.scroll_into_view_if_needed()
-                    lbl.click()
-                    self.page.wait_for_timeout(200)
+                    if lbl.count() > 0 and lbl.first.is_visible():
+                        lbl.first.scroll_into_view_if_needed()
+                        lbl.first.click()
+                        selected_juz_list.append(j_eval)
+                        self.page.wait_for_timeout(300)
+                    else:
+                        print(f"  ⚠️ Juz {j_eval.juz} not found in available book options on portal.")
 
+                # If the portal requires more Juz (e.g. multi-juz cycle requirement not met yet)
+                # and .juz-selection-container is still visible:
+                if f.locator(".juz-selection-container").is_visible():
+                    avail_labels = f.locator(".juz-selection-container label")
+                    for i in range(avail_labels.count()):
+                        cand = avail_labels.nth(i)
+                        cand_for = cand.get_attribute("for")
+                        if cand_for:
+                            chk = f.locator(f"input#{cand_for}")
+                            if chk.count() > 0 and not chk.is_checked():
+                                cand.click()
+                                self.page.wait_for_timeout(300)
+                                try:
+                                    j_num = int(cand_for)
+                                    selected_juz_list.append(JuzEvaluation(juz=j_num, marks=rec.murajaah[0].marks))
+                                except ValueError:
+                                    pass
+                                if not f.locator(".juz-selection-container").is_visible():
+                                    break
+
+                # Phase 2: Wait for rating screen to appear
+                try:
+                    f.locator(".select-grade-hifz, .grade-container, .star-widget").first.wait_for(timeout=6000)
+                except Exception:
+                    pass
+
+                # Phase 3: Rate each selected Juz
+                for j_eval in selected_juz_list:
                     star = f.locator(S.MURAJAAH_RATE_STAR.format(mark=j_eval.marks, juz=j_eval.juz))
-                    star.scroll_into_view_if_needed()
-                    star.click()
-                    self.page.wait_for_timeout(200)
+                    if star.count() == 0 or not star.first.is_visible():
+                        star = f.locator(f"label[for='rate-{j_eval.marks}']")
+                    if star.count() == 0 or not star.first.is_visible():
+                        star = f.locator(f"input[name='rate{j_eval.juz}'][value='{j_eval.marks}'] ~ label, input[name='rate'][value='{j_eval.marks}'] ~ label")
 
-                f.locator(S.MURAJAAH_SUBMIT).click()
-                self.page.wait_for_timeout(1000)
+                    if star.count() > 0 and star.first.is_visible():
+                        star.first.scroll_into_view_if_needed()
+                        star.first.click()
+                        self.page.wait_for_timeout(250)
+                    else:
+                        print(f"  ⚠️ Could not locate star rating {j_eval.marks} for Juz {j_eval.juz}")
+
+                # Phase 4: Submit Murajaah
+                submit_btn = f.locator(S.MURAJAAH_SUBMIT)
+                if submit_btn.count() > 0 and submit_btn.first.is_visible():
+                    submit_btn.first.click()
+                    self.page.wait_for_timeout(1000)
+                else:
+                    skip_btn = f.locator("button.custom-btn:has-text('Skip')")
+                    if skip_btn.count() > 0 and skip_btn.first.is_visible():
+                        skip_btn.first.click()
+                        self.page.wait_for_timeout(800)
 
             # Check for Marhala pending, first time, or regular confirmation
             self.page.wait_for_timeout(500)
