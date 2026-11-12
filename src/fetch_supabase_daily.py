@@ -102,8 +102,7 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
         print("[!] No students returned from Supabase.")
         return []
 
-    # 2. Fetch today's listening sessions (ALL modes: murajat, juzulhali, ...)
-    # Both murajat and juzulhali modes represent evaluated Juz for the student.
+    # 2. Fetch today's listening sessions (strictly murajat mode per user rule; juzulhali is ignored)
     all_sessions = query_supabase(
         "listening_sessions",
         {
@@ -111,7 +110,7 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
             "activity_date": f"eq.{date_str}",
         },
     )
-    sessions = [s for s in all_sessions if s.get("mode") in ("murajat", "juzulhali")]
+    sessions = [s for s in all_sessions if s.get("mode") == "murajat"]
     attended_ids = {s["student_id"] for s in all_sessions}
 
     # 3. Fetch today's Jadeed entries
@@ -217,11 +216,12 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
                 ayah_val = h.get("ayah_number")
                 jadeed_marks_val = marks_list[0] if marks_list else 8
 
+        # Per user instruction: "no absences in any case" - all students are marked present
         records.append({
             "student_id": st_id,
             "full_name": full_name,
             "its": its,
-            "status": "present" if has_activity else "absent",
+            "status": "present",
             "juz": juz_str,
             "juz_marks": juz_marks_str,
             "surat": surat_val,
@@ -325,32 +325,41 @@ def update_excel_file(evaluations: List[Dict[str, Any]], target_date: Optional[s
 
         ev_by_its[its] = ev
 
-    def ev_values(its: str, name: str, ev: Dict[str, Any]) -> List[Any]:
-        if ev["status"] == "present":
-            return [date_str, its, name, "present", ev["juz"], ev["juz_marks"],
-                    ev["surat"], ev["ayah"], ev["marks"]]
-        return [date_str, its, name, "absent", None, None, None, None, None]
+    def ev_values(its: str, name: str, ev: Optional[Dict[str, Any]]) -> List[Any]:
+        # User Rule: "no absences in any case" -> all students are present
+        if ev:
+            return [
+                date_str,
+                its,
+                name,
+                "present",
+                ev.get("juz"),
+                ev.get("juz_marks"),
+                ev.get("surat"),
+                ev.get("ayah"),
+                ev.get("marks") or 8,
+            ]
+        return [date_str, its, name, "present", None, None, None, None, 8]
 
     row_idx = 2
-    present = absent = 0
+    present = 0
 
     print("\n-- Portal Students (in software and on website) --")
     portal_roster = [s for s in ALL_STUDENTS_ROSTER if s.get("on_portal")]
     for st in portal_roster:
         its = st["its"]
         ev = ev_by_its.get(its)
-        if ev:
-            vals = ev_values(its, st["name"], ev)
-            if ev["status"] == "present":
-                present += 1
-                print(f"  [+] {its} {st['name']} ({ev['full_name']}): PRESENT | Juz: {ev['juz']} (Marks: {ev['juz_marks']}) | Jadeed: {ev['surat']} Ayah {ev['ayah']}")
-            else:
-                absent += 1
-                print(f"  [-] {its} {st['name']} ({ev['full_name']}): ABSENT (no recitation recorded today)")
-            _write_row(ws, row_idx, vals)
-            row_idx += 1
+        vals = ev_values(its, st["name"], ev)
+        present += 1
+        if ev and (ev.get("juz") or ev.get("surat")):
+            rec_juz = ev.get("juz") or "-"
+            rec_marks = ev.get("juz_marks") or "-"
+            rec_jadeed = f"{ev.get('surat')} Ayah {ev.get('ayah')}" if ev.get("surat") else "-"
+            print(f"  [+] {its} {st['name']}: PRESENT | Murajat Juz: {rec_juz} (Marks: {rec_marks}) | Jadeed: {rec_jadeed}")
         else:
-            print(f"  [SKIPPED] {its} {st['name']}: Not in software evaluations -> skipped entirely per rule")
+            print(f"  [+] {its} {st['name']}: PRESENT (no recitation today -> Murajaah will auto-select)")
+        _write_row(ws, row_idx, vals)
+        row_idx += 1
 
     if skipped_not_on_portal:
         print(f"\n-- Skipped {len(skipped_not_on_portal)} software students who are NOT on website portal --")
@@ -363,7 +372,7 @@ def update_excel_file(evaluations: List[Dict[str, Any]], target_date: Optional[s
             print(f"  [?] {s}")
 
     wb.save(EXCEL_PATH)
-    print(f"\n[OK] Saved {row_idx - 2} portal rows to {EXCEL_PATH.name} ({present} present, {absent} absent)")
+    print(f"\n[OK] Saved {row_idx - 2} portal rows to {EXCEL_PATH.name} ({present} present, 0 absent)")
     return EXCEL_PATH
 
 

@@ -112,18 +112,6 @@ def main() -> int:
             name = a.record.name
             print(f"\nProcessing {name} ({its})...")
 
-            # In daytime/manual mode, skip absent students so they aren't marked absent prematurely
-            if not allow_mark_absent and a.record.status == Status.ABSENT:
-                result = "SKIPPED (Absent - skipped during daytime/manual run)"
-                print(f"  Result: {result}")
-                progress[its] = {
-                    "result": result,
-                    "status": a.record.status.value,
-                    "screenshot": "",
-                }
-                progress_file.write_text(json.dumps(progress, indent=2))
-                continue
-
             for attempt in range(retries + 1):
                 try:
                     result = bot.enter(a)
