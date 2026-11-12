@@ -190,6 +190,13 @@ class Bot:
         return text
 
     def _set_jadeed_ayah(self, frame: FrameLocator, target_ayah: int | str) -> int:
+        def _check_modal():
+            if frame.locator(".swal-modal, .swal-overlay--show-modal").count() > 0 or self.page.locator(".swal-modal, .swal-overlay--show-modal").count() > 0:
+                txt = self._confirm_swal(force_cleanup=True).lower()
+                if "marhala" in txt or "ikhtebaar" in txt:
+                    raise RuntimeError("Marhala Ikhtebaar pending on portal - evaluation blocked by portal")
+
+        _check_modal()
         cur_loc = frame.locator(S.JADEED_AYAH_SELECTED)
         btn_down = frame.locator(S.JADEED_AYAH_DOWN)
         btn_up = frame.locator(S.JADEED_AYAH_UP)
@@ -197,11 +204,19 @@ class Bot:
         target_ayah = int(target_ayah)
         cur_text = cur_loc.inner_text().strip()
         if not cur_text.isdigit():
-            btn_down.click()
+            _check_modal()
+            try:
+                btn_down.click(timeout=2500)
+            except Exception:
+                _check_modal()
             self.page.wait_for_timeout(200)
             cur_text = cur_loc.inner_text().strip()
             if not cur_text.isdigit():
-                btn_up.click()
+                _check_modal()
+                try:
+                    btn_up.click(timeout=2500)
+                except Exception:
+                    _check_modal()
                 self.page.wait_for_timeout(200)
                 cur_text = cur_loc.inner_text().strip()
 
@@ -209,19 +224,27 @@ class Bot:
         no_change_count = 0
 
         for _ in range(250):
+            _check_modal()
             prev_text = cur_text
             if cur_text.isdigit():
                 val = int(cur_text)
                 last_valid_val = val
                 if val == target_ayah:
                     break
-                if val < target_ayah:
-                    btn_down.click()
-                else:
-                    btn_up.click()
+                try:
+                    if val < target_ayah:
+                        btn_down.click(timeout=2500)
+                    else:
+                        btn_up.click(timeout=2500)
+                except Exception:
+                    _check_modal()
+                    break
             else:
                 # If touched non-digit (e.g. 'Select' at boundary), nudge back to valid number
-                btn_up.click()
+                try:
+                    btn_up.click(timeout=2500)
+                except Exception:
+                    _check_modal()
                 self.page.wait_for_timeout(150)
                 cur_text = cur_loc.inner_text().strip()
                 if cur_text.isdigit():
@@ -243,6 +266,13 @@ class Bot:
 
         Returns (is_exact_match, selected_surah_name, selected_surah_no).
         """
+        def _check_modal():
+            if frame.locator(".swal-modal, .swal-overlay--show-modal").count() > 0 or self.page.locator(".swal-modal, .swal-overlay--show-modal").count() > 0:
+                txt = self._confirm_swal(force_cleanup=True).lower()
+                if "marhala" in txt or "ikhtebaar" in txt:
+                    raise RuntimeError("Marhala Ikhtebaar pending on portal - evaluation blocked by portal")
+
+        _check_modal()
         cur_loc = frame.locator(S.JADEED_SURAH_SELECTED)
         btn_down = frame.locator(S.JADEED_SURAH_DOWN)
         btn_up = frame.locator(S.JADEED_SURAH_UP)
@@ -274,7 +304,12 @@ class Bot:
         no_change = 0
         last_txt = cur_loc.inner_text().strip()
         for _ in range(25):
-            btn_down.click()
+            _check_modal()
+            try:
+                btn_down.click(timeout=2500)
+            except Exception:
+                _check_modal()
+                break
             self.page.wait_for_timeout(180)
             cur_txt = cur_loc.inner_text().strip()
             info = _get_cur_surah()
@@ -294,7 +329,12 @@ class Bot:
         no_change = 0
         last_txt = cur_loc.inner_text().strip()
         for _ in range(50):
-            btn_up.click()
+            _check_modal()
+            try:
+                btn_up.click(timeout=2500)
+            except Exception:
+                _check_modal()
+                break
             self.page.wait_for_timeout(180)
             cur_txt = cur_loc.inner_text().strip()
             info = _get_cur_surah()
@@ -413,11 +453,8 @@ class Bot:
                 return "NOT_FOUND_ON_PORTAL"
 
         # Guard 2: Check if already completed today (green dot on card)
-        # Only skip if status is NOT present. If student is present with evaluation records today,
-        # we attempt to click through because they may need attendance updated or portal may accept today's entry.
-        # If the portal truly rejects entry, Guard 4 (swal modal) catches "already completed" cleanly.
         container = f.locator(S.STUDENT_CONTAINER.format(its=rec.its))
-        if self.cfg["run"].get("skip_if_already_completed", True) and rec.status != Status.PRESENT:
+        if self.cfg["run"].get("skip_if_already_completed", True):
             if container.locator(S.EVALUATION_COMPLETED_DOT).count() > 0:
                 return "SKIPPED (Evaluation already completed today on portal)"
 
@@ -439,19 +476,19 @@ class Bot:
         if swal.count() > 0:
             msg = swal.first.inner_text().lower()
             if "first time" in msg or "evaluating this student for the first time" in msg:
-                self._confirm_swal()
+                self._confirm_swal(force_cleanup=True)
                 self._ensure_on_student_list()
                 return "SKIPPED (First time evaluation - skipped per instruction)"
             if "no class" in msg or "class not found" in msg or "not scheduled" in msg:
-                self._confirm_swal()
+                self._confirm_swal(force_cleanup=True)
                 self._ensure_on_student_list()
                 return "SKIPPED (No class today alert)"
             if "already completed" in msg or "already evaluated" in msg or "already entered" in msg:
-                self._confirm_swal()
+                self._confirm_swal(force_cleanup=True)
                 self._ensure_on_student_list()
                 return "SKIPPED (Evaluation already completed today on portal)"
             if "marhala" in msg or "ikhtebaar" in msg:
-                self._confirm_swal()
+                self._confirm_swal(force_cleanup=True)
                 self._ensure_on_student_list()
                 return "SKIPPED (Marhala Ikhtebaar pending on portal - evaluation blocked by portal)"
 
@@ -460,7 +497,7 @@ class Bot:
         murajaah_visible = False
         jadeed_visible = False
 
-        for _ in range(20):
+        for _ in range(12):
             swal_now = f.locator(S.SWAL_MODAL)
             if swal_now.count() > 0:
                 break
@@ -482,22 +519,23 @@ class Bot:
         if not (attendance_visible or murajaah_visible or jadeed_visible):
             swal_now = f.locator(S.SWAL_MODAL)
             if swal_now.count() > 0:
-                alert_text = self._confirm_swal()
+                alert_text = self._confirm_swal(force_cleanup=True)
                 self._ensure_on_student_list()
                 if "marhala" in alert_text.lower() or "ikhtebaar" in alert_text.lower():
                     return "SKIPPED (Marhala Ikhtebaar pending on portal - evaluation blocked by portal)"
                 return f"SKIPPED ({alert_text})"
             swal_page = self.page.locator(S.SWAL_MODAL)
             if swal_page.count() > 0:
-                alert_text = self._confirm_swal()
+                alert_text = self._confirm_swal(force_cleanup=True)
                 self._ensure_on_student_list()
                 if "marhala" in alert_text.lower() or "ikhtebaar" in alert_text.lower():
                     return "SKIPPED (Marhala Ikhtebaar pending on portal - evaluation blocked by portal)"
                 return f"SKIPPED ({alert_text})"
-            if f.locator("*:has-text('already completed'), *:has-text('already entered'), *:has-text('already evaluated')").count() > 0:
+            if container.locator(S.EVALUATION_COMPLETED_DOT).count() > 0 or f.locator("*:has-text('already completed'), *:has-text('already entered'), *:has-text('already evaluated')").count() > 0:
                 self._ensure_on_student_list()
                 return "SKIPPED (Evaluation already completed today on portal)"
-            raise TimeoutError("Timed out waiting for student evaluation screen (Attendance, Murajaah, or Jadeed)")
+            self._ensure_on_student_list()
+            return "SKIPPED (Evaluation screen did not open on portal)"
 
         # Section 1: Attendance
         if attendance_visible:
@@ -554,7 +592,7 @@ class Bot:
                 for j_eval in rec.murajaah:
                     lbl = f.locator(S.MURAJAAH_JUZ_LABEL.format(juz=j_eval.juz))
                     if lbl.count() > 0 and lbl.first.is_visible():
-                        chk = f.locator(f"input#{j_eval.juz}")
+                        chk = f.locator(f"input[id='{j_eval.juz}']")
                         if chk.count() == 0 or not chk.is_checked():
                             lbl.first.scroll_into_view_if_needed()
                             lbl.first.click()
@@ -587,7 +625,7 @@ class Bot:
                             continue
                         cand_for = cand.get_attribute("for")
                         if cand_for:
-                            chk = f.locator(f"input#{cand_for}")
+                            chk = f.locator(f"input[id='{cand_for}']")
                             if chk.count() == 0 or not chk.is_checked():
                                 unselected.append((cand, cand_for))
 
@@ -624,7 +662,7 @@ class Bot:
                 selected_juz_list = list(rec.murajaah)
 
             for j_eval in selected_juz_list:
-                mark = j_eval.marks
+                mark = j_eval.marks if j_eval.marks is not None else 8
                 juz = j_eval.juz
                 # 1. Try label[for='rate-{mark}{juz}']
                 star = f.locator(S.MURAJAAH_RATE_STAR.format(mark=mark, juz=juz))
@@ -664,91 +702,119 @@ class Bot:
                     self.page.wait_for_timeout(800)
 
             # Check for Marhala pending, first time, or regular confirmation
-            self.page.wait_for_timeout(500)
+            self.page.wait_for_timeout(800)
             swal = f.locator(S.SWAL_MODAL)
+            if swal.count() == 0:
+                swal = self.page.locator(S.SWAL_MODAL)
             if swal.count() > 0:
                 modal_text = swal.first.inner_text().lower()
                 if "first time" in modal_text or "evaluating this student for the first time" in modal_text:
-                    self._confirm_swal()
+                    self._confirm_swal(force_cleanup=True)
                     self._ensure_on_student_list()
                     return "SKIPPED (First time evaluation - skipped per instruction)"
                 if "marhala" in modal_text or "ikhtebaar" in modal_text:
-                    self._confirm_swal()
+                    self._confirm_swal(force_cleanup=True)
                     self._ensure_on_student_list()
                     return "SKIPPED (Marhala Ikhtebaar pending on portal - evaluation blocked by portal)"
-                self._confirm_swal()
+                self._confirm_swal(force_cleanup=True)
 
             try:
                 f.locator(".surat-ayyat-container, button:has-text('Submit'), div:has-text('Previous Hifz Entered')").first.wait_for(timeout=12000)
                 jadeed_visible = True
             except Exception:
+                if f.locator(S.SWAL_MODAL).count() > 0 or self.page.locator(S.SWAL_MODAL).count() > 0:
+                    alert_text = self._confirm_swal(force_cleanup=True)
+                    self._ensure_on_student_list()
+                    if "marhala" in alert_text.lower() or "ikhtebaar" in alert_text.lower():
+                        return "SKIPPED (Marhala Ikhtebaar pending on portal - evaluation blocked by portal)"
+                    return f"SKIPPED ({alert_text})"
                 self._ensure_on_student_list()
                 return "DONE (Completed Murajaah; no Jadeed section displayed)"
 
         # Section 3: Jadeed
         if jadeed_visible or f.locator(".surat-ayyat-container, div:has-text('Previous Hifz Entered')").first.is_visible():
-            # Check if Marhala modal popped up late
-            swal = f.locator(S.SWAL_MODAL)
-            if swal.count() > 0 and swal.first.is_visible():
-                modal_text = swal.first.inner_text().lower()
-                if "marhala" in modal_text or "ikhtebaar" in modal_text:
-                    self._confirm_swal()
-                    self._ensure_on_student_list()
-                    return "SKIPPED (Marhala Ikhtebaar pending on portal - evaluation blocked by portal)"
-                self._confirm_swal()
+            try:
+                # Check if Marhala modal popped up late
+                swal = f.locator(S.SWAL_MODAL)
+                if swal.count() == 0:
+                    swal = self.page.locator(S.SWAL_MODAL)
+                if swal.count() > 0 and swal.first.is_visible():
+                    modal_text = swal.first.inner_text().lower()
+                    if "marhala" in modal_text or "ikhtebaar" in modal_text:
+                        self._confirm_swal(force_cleanup=True)
+                        self._ensure_on_student_list()
+                        return "SKIPPED (Marhala Ikhtebaar pending on portal - evaluation blocked by portal)"
+                    self._confirm_swal(force_cleanup=True)
 
-            if rec.marhala_pending or not rec.jadeed_surat or not rec.jadeed_ayah:
-                skip_btn = f.locator(S.JADEED_SKIP)
-                if skip_btn.count() > 0 and skip_btn.is_visible():
-                    skip_btn.click()
-                    self._confirm_swal()
-                    self.page.wait_for_timeout(500)
-                self._ensure_on_student_list()
-                return "DONE (Murajaah submitted; Jadeed skipped per instruction)"
-
-            # Read Previous Hifz Entered from header (poll briefly to avoid reading "undefined" during AJAX load)
-            prev_hifz_text = ""
-            for _ in range(6):
-                matches = f.locator(S.PREVIOUS_HIFZ_HEADER)
-                if matches.count() > 0:
-                    candidate = matches.last.inner_text().strip()
-                    if "undefined" not in candidate and len(candidate) > 20:
-                        prev_hifz_text = candidate
-                        break
-                    elif candidate:
-                        prev_hifz_text = candidate
-                self.page.wait_for_timeout(500)
-
-            prev_pos = syllabus.parse_web_previous_hifz(prev_hifz_text)
-            if prev_pos:
-                web_surah_num, web_ayah = prev_pos
-                # Compare using Misri Quran Syllabus progression (Phase 1: 114 down to 46, Phase 2: 1 up to 45)
-                cmp = syllabus.compare_progress(web_surah_num, web_ayah, rec.jadeed_surat, rec.jadeed_ayah)
-
-                # If website is already forward or matched (cmp >= 0), skip Jadeed
-                if cmp >= 0:
-                    print(f"  ℹ️ Portal is already forward/matched ({prev_hifz_text}). Skipping Jadeed.")
+                if rec.marhala_pending or not rec.jadeed_surat or not rec.jadeed_ayah:
                     skip_btn = f.locator(S.JADEED_SKIP)
-                    if skip_btn.count() > 0 and skip_btn.first.is_visible():
-                        skip_btn.first.click()
-                        self._confirm_swal()
+                    if skip_btn.count() > 0 and skip_btn.is_visible():
+                        skip_btn.click()
+                        self._confirm_swal(force_cleanup=True)
                         self.page.wait_for_timeout(500)
                     self._ensure_on_student_list()
-                    return f"DONE (Jadeed skipped: portal already at/ahead of target at Surah {web_surah_num}:{web_ayah})"
-                else:
-                    print(f"  ℹ️ Portal is backward ({prev_hifz_text}). Advancing to target {rec.jadeed_surat} Ayah {rec.jadeed_ayah}...")
+                    return "DONE (Murajaah submitted; Jadeed skipped per instruction)"
 
-            # Step to target Surah & Ayah
-            is_exact, actual_surah_name, actual_surah_no = self._set_jadeed_surah(f, rec.jadeed_surat)
+                # Read Previous Hifz Entered from header (poll briefly to avoid reading "undefined" during AJAX load)
+                prev_hifz_text = ""
+                for _ in range(6):
+                    matches = f.locator(S.PREVIOUS_HIFZ_HEADER)
+                    if matches.count() > 0:
+                        candidate = matches.last.inner_text().strip()
+                        if "undefined" not in candidate and len(candidate) > 20:
+                            prev_hifz_text = candidate
+                            break
+                        elif candidate:
+                            prev_hifz_text = candidate
+                    self.page.wait_for_timeout(500)
 
-            # Wait for Ayah wheel to update to the selected Surah
-            self.page.wait_for_timeout(600)
+                prev_pos = syllabus.parse_web_previous_hifz(prev_hifz_text)
+                if prev_pos:
+                    web_surah_num, web_ayah = prev_pos
+                    # Compare using Misri Quran Syllabus progression (Phase 1: 114 down to 46, Phase 2: 1 up to 45)
+                    cmp = syllabus.compare_progress(web_surah_num, web_ayah, rec.jadeed_surat, rec.jadeed_ayah)
 
-            if not is_exact:
-                # Target surah is ahead in Supabase, but not reachable on portal wheel yet.
-                # Per user rule: advance best available Surah (e.g. An-Najm) to max allowed (~1 page forward)
-                print(f"  ℹ️ Target Surah '{rec.jadeed_surat}' not on wheel. Selected best available Surah '{actual_surah_name}' (Surah {actual_surah_no}). Advancing to max allowed Ayah...")
-                actual_ayah = self._set_jadeed_ayah(f, 999)
+                    # If website is already forward or matched (cmp >= 0), skip Jadeed
+                    if cmp >= 0:
+                        print(f"  ℹ️ Portal is already forward/matched ({prev_hifz_text}). Skipping Jadeed.")
+                        skip_btn = f.locator(S.JADEED_SKIP)
+                        if skip_btn.count() > 0 and skip_btn.first.is_visible():
+                            skip_btn.first.click()
+                            self._confirm_swal(force_cleanup=True)
+                            self.page.wait_for_timeout(500)
+                        self._ensure_on_student_list()
+                        return f"DONE (Jadeed skipped: portal already at/ahead of target at Surah {web_surah_num}:{web_ayah})"
+                    else:
+                        print(f"  ℹ️ Portal is backward ({prev_hifz_text}). Advancing to target {rec.jadeed_surat} Ayah {rec.jadeed_ayah}...")
+
+                # Step to target Surah & Ayah
+                is_exact, actual_surah_name, actual_surah_no = self._set_jadeed_surah(f, rec.jadeed_surat)
+
+                # Wait for Ayah wheel to update to the selected Surah
+                self.page.wait_for_timeout(600)
+
+                if not is_exact:
+                    # Target surah is ahead in Supabase, but not reachable on portal wheel yet.
+                    # Per user rule: advance best available Surah (e.g. An-Najm) to max allowed (~1 page forward)
+                    print(f"  ℹ️ Target Surah '{rec.jadeed_surat}' not on wheel. Selected best available Surah '{actual_surah_name}' (Surah {actual_surah_no}). Advancing to max allowed Ayah...")
+                    actual_ayah = self._set_jadeed_ayah(f, 999)
+
+                    j_mark = rec.jadeed_marks or 8
+                    star = f.locator(S.JADEED_RATE_STAR.format(mark=j_mark))
+                    if star.count() > 0:
+                        star.first.scroll_into_view_if_needed()
+                        star.first.click()
+                    self.page.wait_for_timeout(250)
+
+                    f.locator(S.JADEED_SUBMIT).first.click()
+                    self.page.wait_for_timeout(1000)
+                    self._confirm_swal(force_cleanup=True)
+                    self.page.wait_for_timeout(1000)
+                    self._ensure_on_student_list()
+
+                    return f"DONE (Portal backward: advanced {actual_surah_name} to max Ayah {actual_ayah} towards target {rec.jadeed_surat} A:{rec.jadeed_ayah})"
+
+                actual_ayah = self._set_jadeed_ayah(f, rec.jadeed_ayah)
 
                 j_mark = rec.jadeed_marks or 8
                 star = f.locator(S.JADEED_RATE_STAR.format(mark=j_mark))
@@ -757,33 +823,20 @@ class Bot:
                     star.first.click()
                 self.page.wait_for_timeout(250)
 
+                if self.cfg["run"].get("confirm_each_save"):
+                    input(f">>> Press Enter to confirm save for ITS {rec.its}...")
+
                 f.locator(S.JADEED_SUBMIT).first.click()
                 self.page.wait_for_timeout(1000)
-                self._confirm_swal()
+                self._confirm_swal(force_cleanup=True)
                 self.page.wait_for_timeout(1000)
                 self._ensure_on_student_list()
 
-                return f"DONE (Portal backward: advanced {actual_surah_name} to max Ayah {actual_ayah} towards target {rec.jadeed_surat} A:{rec.jadeed_ayah})"
-
-            actual_ayah = self._set_jadeed_ayah(f, rec.jadeed_ayah)
-
-            j_mark = rec.jadeed_marks or 8
-            star = f.locator(S.JADEED_RATE_STAR.format(mark=j_mark))
-            if star.count() > 0:
-                star.first.scroll_into_view_if_needed()
-                star.first.click()
-            self.page.wait_for_timeout(250)
-
-            if self.cfg["run"].get("confirm_each_save"):
-                input(f">>> Press Enter to confirm save for ITS {rec.its}...")
-
-            f.locator(S.JADEED_SUBMIT).first.click()
-            self.page.wait_for_timeout(1000)
-            self._confirm_swal()
-            self.page.wait_for_timeout(1000)
-            self._ensure_on_student_list()
-
-            return f"DONE (Jadeed updated to {actual_surah_name} Ayah {actual_ayah})"
+                return f"DONE (Jadeed updated to {actual_surah_name} Ayah {actual_ayah})"
+            except RuntimeError as e:
+                self._confirm_swal(force_cleanup=True)
+                self._ensure_on_student_list()
+                return f"SKIPPED ({str(e)})"
 
         self._ensure_on_student_list()
         return "DONE"
