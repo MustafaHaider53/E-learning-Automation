@@ -9,17 +9,29 @@ import os
 import sys
 import json
 import ssl
+import urllib.parse
 import urllib.request
 import urllib.error
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 import openpyxl
+
+try:
+    from zoneinfo import ZoneInfo
+    PKT_TZ = ZoneInfo("Asia/Karachi")
+except Exception:
+    PKT_TZ = timezone(timedelta(hours=5))
 
 # Base Paths
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 EXCEL_PATH = DATA_DIR / "Daily_Evaluation.xlsx"
+
+
+def today_pkt() -> str:
+    """Return today's date in Pakistan Standard Time (Asia/Karachi, UTC+5)."""
+    return datetime.now(PKT_TZ).strftime("%Y-%m-%d")
 
 
 def load_config() -> tuple[str, str]:
@@ -57,32 +69,75 @@ def load_config() -> tuple[str, str]:
     return url, key
 
 
-def query_supabase(endpoint: str, params: Optional[Dict[str, str]] = None) -> List[Dict[str, Any]]:
-    """Helper to query Supabase REST API via standard library urllib."""
+def query_supabase(
+    endpoint: str,
+    params: Optional[Dict[str, str]] = None,
+    paginate: bool = True,
+    max_rows: int = 10000,
+) -> List[Dict[str, Any]]:
+    """Helper to query Supabase REST API via standard library urllib with automatic pagination."""
     url, key = load_config()
     query_str = f"?{urllib.parse.urlencode(params)}" if params else ""
     full_url = f"{url}/rest/v1/{endpoint}{query_str}"
-
-    req = urllib.request.Request(
-        full_url,
-        headers={
-            "apikey": key,
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-        },
-    )
     ctx = ssl.create_default_context()
-    try:
-        with urllib.request.urlopen(req, context=ctx, timeout=25) as resp:
-            data = resp.read().decode("utf-8")
-            return json.loads(data) if data.strip() else []
-    except urllib.error.HTTPError as e:
-        err_msg = e.read().decode("utf-8") if e.fp else str(e)
-        print(f"[Supabase HTTP Error {e.code}] {full_url}: {err_msg}")
-        return []
-    except Exception as e:
-        print(f"[Supabase Error] {e}")
-        return []
+
+    # If an explicit limit is provided or pagination disabled, perform a single request
+    if not paginate or (params and "limit" in params):
+        req = urllib.request.Request(
+            full_url,
+            headers={
+                "apikey": key,
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, context=ctx, timeout=25) as resp:
+                data = resp.read().decode("utf-8")
+                return json.loads(data) if data.strip() else []
+        except urllib.error.HTTPError as e:
+            err_msg = e.read().decode("utf-8") if e.fp else str(e)
+            print(f"[Supabase HTTP Error {e.code}] {full_url}: {err_msg}")
+            return []
+        except Exception as e:
+            print(f"[Supabase Error] {e}")
+            return []
+
+    # Paginated fetch in chunks of 1000 rows (PostgREST default cap)
+    all_rows: List[Dict[str, Any]] = []
+    page_size = 1000
+    offset = 0
+    while offset < max_rows:
+        end = min(offset + page_size - 1, max_rows - 1)
+        req = urllib.request.Request(
+            full_url,
+            headers={
+                "apikey": key,
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+                "Range-Unit": "items",
+                "Range": f"{offset}-{end}",
+            },
+        )
+        try:
+            with urllib.request.urlopen(req, context=ctx, timeout=25) as resp:
+                data = resp.read().decode("utf-8")
+                batch = json.loads(data) if data.strip() else []
+                all_rows.extend(batch)
+                if len(batch) < page_size:
+                    break
+                offset += page_size
+        except urllib.error.HTTPError as e:
+            if e.code == 416:  # Range Not Satisfiable (reached end cleanly)
+                break
+            err_msg = e.read().decode("utf-8") if e.fp else str(e)
+            print(f"[Supabase HTTP Error {e.code}] {full_url}: {err_msg}")
+            break
+        except Exception as e:
+            print(f"[Supabase Error] {e}")
+            break
+
+    return all_rows
 
 
 def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str, Any]]:
@@ -90,7 +145,7 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
     Fetches all students, their Murajat listening sessions with marks,
     and Jadeed entries for the specified date.
     """
-    date_str = target_date or str(date.today())
+    date_str = target_date or today_pkt()
     print(f"[*] Querying Supabase for evaluations on date: {date_str}...")
 
     # 1. Fetch Students (with fallback if its column does not exist yet)
@@ -141,6 +196,24 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
     for j in jadeed_entries:
         st_id = j["student_id"]
         jadeed_by_student.setdefault(st_id, []).append(j)
+
+    # Bulk-fetch recent historical Jadeed entries (last 120 days) in 1 paginated query
+    # to avoid N+1 per-student HTTP requests when scaling to hundreds of students.
+    cutoff_date = (datetime.strptime(date_str, "%Y-%m-%d") - timedelta(days=120)).strftime("%Y-%m-%d")
+    recent_hist_entries = query_supabase(
+        "jadeed_entries",
+        {
+            "select": "student_id,surah_id,page_number,ayah_number,activity_date,created_at,surahs(number,name_en)",
+            "activity_date": f"gte.{cutoff_date}",
+            "order": "activity_date.desc,created_at.desc",
+        },
+        max_rows=10000,
+    )
+    latest_hist_jadeed: Dict[str, Dict[str, Any]] = {}
+    for h in recent_hist_entries:
+        st_id = h.get("student_id")
+        if st_id and st_id not in latest_hist_jadeed:
+            latest_hist_jadeed[st_id] = h
 
     # Map compiled records per student
     records = []
@@ -198,19 +271,10 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
             # Default jadeed marks to first murajat marks or 8
             jadeed_marks_val = marks_list[0] if marks_list else 8
         else:
-            # Fallback to most recent historical Jadeed across all time
+            # Fallback to most recent historical Jadeed (from bulk map)
             # Enables the portal bot to advance if portal is behind the student's actual progress
-            hist_jadeed = query_supabase(
-                "jadeed_entries",
-                {
-                    "select": "id,surah_id,page_number,ayah_number,created_at,surahs(number,name_en)",
-                    "student_id": f"eq.{st_id}",
-                    "order": "activity_date.desc,created_at.desc",
-                    "limit": "1",
-                },
-            )
-            if hist_jadeed:
-                h = hist_jadeed[0]
+            h = latest_hist_jadeed.get(st_id)
+            if h:
                 surah_data = h.get("surahs") or {}
                 surat_val = surah_data.get("name_en") or surah_data.get("number")
                 ayah_val = h.get("ayah_number")
@@ -284,46 +348,33 @@ def _write_row(ws, row_idx: int, values: List[Any]) -> None:
         ws.cell(row=row_idx, column=col, value="" if val is None else val)
 
 
-def update_excel_file(evaluations: List[Dict[str, Any]], target_date: Optional[str] = None) -> Path:
-    """Rebuilds data/Daily_Evaluation.xlsx with only valid students.
+def update_excel_file(
+    evaluations: List[Dict[str, Any]],
+    target_date: Optional[str] = None,
+    output_path: Optional[Path] = None,
+    dynamic_roster: bool = False,
+) -> Path:
+    """Rebuilds the target Daily Evaluation Excel file with valid students.
 
-    Per User Rules:
-    1. Students present in software AND on the portal get written with their ITS for evaluation.
-    2. Students in software who are NOT on the portal website are skipped from portal entry.
-    3. Students who are NOT in software or whose ITS is missing are SKIPPED ENTIRELY (never marked absent).
+    Modes:
+    - Default (Main School): matches against verified ALL_STUDENTS_ROSTER.
+    - --dynamic-roster (After-School / Multi-Teacher): includes every Supabase student
+      who has a valid numeric 8-digit ITS (ignoring test_student and missing ITS).
     """
-    date_str = target_date or str(date.today())
+    date_str = target_date or today_pkt()
+    out_path = Path(output_path) if output_path else EXCEL_PATH
+    out_path.parent.mkdir(parents=True, exist_ok=True)
 
-    if not EXCEL_PATH.exists():
-        print(f"[ERROR] Template Excel not found at {EXCEL_PATH}")
-        sys.exit(1)
-
-    wb = openpyxl.load_workbook(EXCEL_PATH)
-    ws = wb["Daily Evaluation"]
-
-    # Clear all previous data rows (keep header in row 1)
-    if ws.max_row > 1:
-        ws.delete_rows(2, ws.max_row - 1)
-
-    # Index evaluations by student
-    ev_by_its: Dict[str, Dict[str, Any]] = {}
-    skipped_not_on_portal: List[str] = []
-    skipped_no_its: List[str] = []
-
-    for ev in evaluations:
-        if ev["full_name"].strip().lower() in IGNORED_STUDENT_NAMES:
-            continue
-        st_match = _match_student(ev["full_name"], ev.get("its"))
-        if not st_match:
-            skipped_no_its.append(ev["full_name"])
-            continue
-
-        its = st_match["its"]
-        if not st_match.get("on_portal"):
-            skipped_not_on_portal.append(f"{its} - {ev['full_name']}")
-            continue
-
-        ev_by_its[its] = ev
+    if EXCEL_PATH.exists():
+        wb = openpyxl.load_workbook(EXCEL_PATH)
+        ws = wb["Daily Evaluation"] if "Daily Evaluation" in wb.sheetnames else wb.active
+        if ws.max_row > 1:
+            ws.delete_rows(2, ws.max_row - 1)
+    else:
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Daily Evaluation"
+        _write_row(ws, 1, ["Date", "ITS", "Name", "Status", "Juz", "Juz Marks", "Surat", "Ayah", "Marks"])
 
     def ev_values(its: str, name: str, ev: Optional[Dict[str, Any]]) -> List[Any]:
         # User Rule: "no absences in any case" -> all students are present
@@ -343,23 +394,69 @@ def update_excel_file(evaluations: List[Dict[str, Any]], target_date: Optional[s
 
     row_idx = 2
     present = 0
+    skipped_not_on_portal: List[str] = []
+    skipped_no_its: List[str] = []
 
-    print("\n-- Portal Students (in software and on website) --")
-    portal_roster = [s for s in ALL_STUDENTS_ROSTER if s.get("on_portal")]
-    for st in portal_roster:
-        its = st["its"]
-        ev = ev_by_its.get(its)
-        vals = ev_values(its, st["name"], ev)
-        present += 1
-        if ev and (ev.get("juz") or ev.get("surat")):
-            rec_juz = ev.get("juz") or "-"
-            rec_marks = ev.get("juz_marks") or "-"
-            rec_jadeed = f"{ev.get('surat')} Ayah {ev.get('ayah')}" if ev.get("surat") else "-"
-            print(f"  [+] {its} {st['name']}: PRESENT | Murajat Juz: {rec_juz} (Marks: {rec_marks}) | Jadeed: {rec_jadeed}")
-        else:
-            print(f"  [+] {its} {st['name']}: PRESENT (no recitation today -> Murajaah will auto-select)")
-        _write_row(ws, row_idx, vals)
-        row_idx += 1
+    if dynamic_roster:
+        print("\n-- Dynamic Roster Students (After-School / All Supabase Students with Valid ITS) --")
+        seen_its: set[str] = set()
+        for ev in evaluations:
+            name = str(ev.get("full_name") or "").strip()
+            if not name or name.lower() in IGNORED_STUDENT_NAMES:
+                continue
+            raw_its = str(ev.get("its") or "").split(".")[0].strip()
+            if not (raw_its.isdigit() and len(raw_its) == 8):
+                skipped_no_its.append(f"{name} (its='{raw_its}')")
+                continue
+            if raw_its in seen_its:
+                continue
+            seen_its.add(raw_its)
+
+            vals = ev_values(raw_its, name, ev)
+            present += 1
+            if ev.get("juz") or ev.get("surat"):
+                rec_juz = ev.get("juz") or "-"
+                rec_marks = ev.get("juz_marks") or "-"
+                rec_jadeed = f"{ev.get('surat')} Ayah {ev.get('ayah')}" if ev.get("surat") else "-"
+                print(f"  [+] {raw_its} {name}: PRESENT | Murajat Juz: {rec_juz} (Marks: {rec_marks}) | Jadeed: {rec_jadeed}")
+            else:
+                print(f"  [+] {raw_its} {name}: PRESENT (no recitation today -> Murajaah will auto-select)")
+            _write_row(ws, row_idx, vals)
+            row_idx += 1
+    else:
+        # Index evaluations by student against verified Main School roster
+        ev_by_its: Dict[str, Dict[str, Any]] = {}
+        for ev in evaluations:
+            if ev["full_name"].strip().lower() in IGNORED_STUDENT_NAMES:
+                continue
+            st_match = _match_student(ev["full_name"], ev.get("its"))
+            if not st_match:
+                skipped_no_its.append(ev["full_name"])
+                continue
+
+            its = st_match["its"]
+            if not st_match.get("on_portal"):
+                skipped_not_on_portal.append(f"{its} - {ev['full_name']}")
+                continue
+
+            ev_by_its[its] = ev
+
+        print("\n-- Portal Students (in software and on website) --")
+        portal_roster = [s for s in ALL_STUDENTS_ROSTER if s.get("on_portal")]
+        for st in portal_roster:
+            its = st["its"]
+            ev = ev_by_its.get(its)
+            vals = ev_values(its, st["name"], ev)
+            present += 1
+            if ev and (ev.get("juz") or ev.get("surat")):
+                rec_juz = ev.get("juz") or "-"
+                rec_marks = ev.get("juz_marks") or "-"
+                rec_jadeed = f"{ev.get('surat')} Ayah {ev.get('ayah')}" if ev.get("surat") else "-"
+                print(f"  [+] {its} {st['name']}: PRESENT | Murajat Juz: {rec_juz} (Marks: {rec_marks}) | Jadeed: {rec_jadeed}")
+            else:
+                print(f"  [+] {its} {st['name']}: PRESENT (no recitation today -> Murajaah will auto-select)")
+            _write_row(ws, row_idx, vals)
+            row_idx += 1
 
     if skipped_not_on_portal:
         print(f"\n-- Skipped {len(skipped_not_on_portal)} software students who are NOT on website portal --")
@@ -367,23 +464,32 @@ def update_excel_file(evaluations: List[Dict[str, Any]], target_date: Optional[s
             print(f"  [~] {s}")
 
     if skipped_no_its:
-        print(f"\n-- Skipped {len(skipped_no_its)} students with missing ITS / not in software --")
-        for s in skipped_no_its:
+        print(f"\n-- Skipped {len(skipped_no_its)} students with missing/invalid ITS --")
+        for s in skipped_no_its[:50]:
             print(f"  [?] {s}")
+        if len(skipped_no_its) > 50:
+            print(f"  ... and {len(skipped_no_its) - 50} more.")
 
-    wb.save(EXCEL_PATH)
-    print(f"\n[OK] Saved {row_idx - 2} portal rows to {EXCEL_PATH.name} ({present} present, 0 absent)")
-    return EXCEL_PATH
+    wb.save(out_path)
+    print(f"\n[OK] Saved {row_idx - 2} portal rows to {out_path.name} ({present} present, 0 absent)")
+    return out_path
 
 
 def main():
     import argparse
     parser = argparse.ArgumentParser(description="Fetch today's evaluations from Supabase -> Daily_Evaluation.xlsx")
-    parser.add_argument("--date", help="Target date in YYYY-MM-DD format (defaults to today)")
+    parser.add_argument("--date", help="Target date in YYYY-MM-DD format (defaults to today in PKT)")
+    parser.add_argument("--output", help="Optional output Excel path (defaults to data/Daily_Evaluation.xlsx)")
+    parser.add_argument(
+        "--dynamic-roster",
+        action="store_true",
+        help="Include all Supabase students with valid 8-digit ITS (for After-School / multi-teacher mode)",
+    )
     args = parser.parse_args()
 
     evals = fetch_today_evaluations(args.date)
-    update_excel_file(evals, args.date)
+    out = Path(args.output) if args.output else None
+    update_excel_file(evals, args.date, output_path=out, dynamic_roster=args.dynamic_roster)
 
 
 if __name__ == "__main__":

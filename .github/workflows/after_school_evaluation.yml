@@ -1,0 +1,269 @@
+name: After-School Multi-Teacher Evaluation
+
+'on':
+  # Uncomment when ready to enable automatic daily schedule (with PKT cutoff guard):
+  # schedule:
+  #   - cron: '30 16 * * *' # 9:30 PM PKT (16:30 UTC)
+  workflow_dispatch:
+    inputs:
+      target_date:
+        description: 'Target date YYYY-MM-DD (leave empty for today in PKT)'
+        required: false
+        default: ''
+        type: string
+      teacher_id:
+        description: 'Optional: run only one teacher ID (leave empty for all teachers)'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Dry run only (validate Supabase data without opening browser)'
+        required: false
+        default: false
+        type: boolean
+
+jobs:
+  fetch-and-discover:
+    name: Fetch After-School Supabase Data
+    runs-on: ubuntu-latest
+    outputs:
+      teachers: ${{ steps.discover.outputs.teachers }}
+      run_date: ${{ steps.fetch.outputs.run_date }}
+      should_run: ${{ steps.cutoff.outputs.should_run }}
+
+    steps:
+      - name: PKT Schedule Cutoff Guard
+        id: cutoff
+        run: |
+          python3 - << 'EOF'
+          import os
+          from datetime import datetime, timezone, timedelta
+
+          event = os.getenv("GITHUB_EVENT_NAME", "")
+          pkt_now = datetime.now(timezone(timedelta(hours=5)))
+          print(f"Current PKT time: {pkt_now.strftime('%Y-%m-%d %H:%M:%S')} | Event: {event}")
+
+          # If triggered by schedule but delayed past 11:30 PM PKT into the next day, abort safely
+          if event == "schedule" and (pkt_now.hour < 18 or (pkt_now.hour == 23 and pkt_now.minute >= 30)):
+              print("::warning::Scheduled run delayed outside safe evening PKT window. Skipping to avoid overwriting next day's portal entries.")
+              should_run = "false"
+          else:
+              should_run = "true"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"should_run={should_run}\n")
+          EOF
+
+      - name: Checkout Code
+        if: steps.cutoff.outputs.should_run == 'true'
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        if: steps.cutoff.outputs.should_run == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Minimal Dependencies
+        if: steps.cutoff.outputs.should_run == 'true'
+        run: pip install openpyxl
+
+      - name: Fetch Evaluations from After-School Supabase
+        id: fetch
+        if: steps.cutoff.outputs.should_run == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.AFTER_SCHOOL_SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.AFTER_SCHOOL_SUPABASE_KEY }}
+          TARGET_DATE: ${{ inputs.target_date }}
+        run: |
+          if [ -n "$TARGET_DATE" ]; then
+            RUN_DATE="$TARGET_DATE"
+            python -m src.fetch_supabase_daily --dynamic-roster --date "$TARGET_DATE" --output data/Daily_Evaluation_AfterSchool.xlsx
+          else
+            RUN_DATE=$(python3 -c "from datetime import datetime, timezone, timedelta; print(datetime.now(timezone(timedelta(hours=5))).strftime('%Y-%m-%d'))")
+            python -m src.fetch_supabase_daily --dynamic-roster --date "$RUN_DATE" --output data/Daily_Evaluation_AfterSchool.xlsx
+          fi
+          echo "run_date=$RUN_DATE" >> "$GITHUB_OUTPUT"
+
+      - name: Discover Active Teachers Matrix
+        id: discover
+        if: steps.cutoff.outputs.should_run == 'true'
+        env:
+          TEACHERS_JSON: ${{ secrets.AFTER_SCHOOL_TEACHERS_JSON }}
+          TEACHER_FILTER: ${{ inputs.teacher_id }}
+        run: |
+          python3 - << 'EOF'
+          import json, os, sys
+
+          raw = os.environ.get("TEACHERS_JSON", "").strip()
+          if not raw:
+              print("::error::Secret AFTER_SCHOOL_TEACHERS_JSON is empty or not configured.")
+              sys.exit(1)
+
+          teachers = json.loads(raw)
+          t_filter = os.environ.get("TEACHER_FILTER", "").strip().lower()
+
+          # Mask all credentials and emit ONLY sanitized id/name into job outputs
+          matrix = []
+          for t in teachers:
+              pwd = str(t.get("password", ""))
+              if pwd:
+                  print(f"::add-mask::{pwd}")
+              tid = str(t["id"]).strip()
+              tname = str(t.get("name") or tid).strip()
+              if t_filter and tid.lower() != t_filter:
+                  continue
+              matrix.append({"id": tid, "name": tname})
+
+          if not matrix:
+              print(f"::error::No matching teachers found (filter='{t_filter}').")
+              sys.exit(1)
+
+          print(f"Discovered {len(matrix)} teacher worker(s): {[m['id'] for m in matrix]}")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"teachers={json.dumps(matrix)}\n")
+          EOF
+
+      - name: Upload Fetched After-School Data
+        if: steps.cutoff.outputs.should_run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: after-school-data
+          path: data/Daily_Evaluation_AfterSchool.xlsx
+          retention-days: 7
+
+  evaluate-teacher:
+    name: Evaluate (${{ matrix.teacher.name }})
+    needs: fetch-and-discover
+    if: needs.fetch-and-discover.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        teacher: ${{ fromJson(needs.fetch-and-discover.outputs.teachers) }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Python Dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Install Playwright & Linux Browser Dependencies
+        if: ${{ !inputs.dry_run }}
+        run: playwright install chromium --with-deps
+
+      - name: Download Shared After-School Evaluation File
+        uses: actions/download-artifact@v4
+        with:
+          name: after-school-data
+          path: data/
+
+      - name: Load Teacher Credentials Safely
+        env:
+          TEACHERS_JSON: ${{ secrets.AFTER_SCHOOL_TEACHERS_JSON }}
+          CURRENT_TEACHER_ID: ${{ matrix.teacher.id }}
+        run: |
+          python3 - << 'EOF'
+          import json, os, sys
+
+          teachers = json.loads(os.environ["TEACHERS_JSON"])
+          tid = os.environ["CURRENT_TEACHER_ID"]
+          match = next((t for t in teachers if str(t["id"]).strip() == tid), None)
+          if not match:
+              print(f"::error::Credentials not found for teacher id '{tid}'.")
+              sys.exit(1)
+
+          uname = str(match["username"]).strip()
+          pwd = str(match["password"]).strip()
+          print(f"::add-mask::{uname}")
+          print(f"::add-mask::{pwd}")
+
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"SITE_USERNAME={uname}\n")
+              f.write(f"SITE_PASSWORD={pwd}\n")
+          EOF
+
+      - name: Run Portal Automation for ${{ matrix.teacher.name }}
+        env:
+          CI: "true"
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          EXTRA_ARGS=""
+          if [ "$DRY_RUN" = "true" ]; then
+            EXTRA_ARGS="--dry-run"
+          fi
+          python -m src.main \
+            --file data/Daily_Evaluation_AfterSchool.xlsx \
+            --date "${{ needs.fetch-and-discover.outputs.run_date }}" \
+            --teacher-id "${{ matrix.teacher.id }}" \
+            --teacher-name "${{ matrix.teacher.name }}" \
+            --filter-by-portal-roster \
+            $EXTRA_ARGS
+
+      - name: Upload Teacher Report & Screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: after-school-report-${{ matrix.teacher.id }}
+          path: |
+            reports/
+            screenshots/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  consolidate-reports:
+    name: Consolidate Master School Report
+    needs: [fetch-and-discover, evaluate-teacher]
+    if: always() && needs.fetch-and-discover.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install openpyxl
+        run: pip install openpyxl
+
+      - name: Download Shared Data
+        uses: actions/download-artifact@v4
+        with:
+          name: after-school-data
+          path: data/
+
+      - name: Download All Teacher Reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: after-school-report-*
+          path: downloaded_reports/
+
+      - name: Merge Per-Teacher Reports
+        run: |
+          python -m src.merge_reports \
+            --input-dir downloaded_reports \
+            --master-excel data/Daily_Evaluation_AfterSchool.xlsx \
+            --output "reports/master_report_${{ needs.fetch-and-discover.outputs.run_date }}.csv"
+
+      - name: Upload Consolidated Master Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: after-school-master-report-${{ github.run_id }}
+          path: |
+            reports/
+            data/Daily_Evaluation_AfterSchool.xlsx
+          retention-days: 14

@@ -30,6 +30,13 @@ def main() -> int:
     ap.add_argument("--dry-run", action="store_true", help="Validate and preview actions without opening browser")
     ap.add_argument("--only-failed", action="store_true", help="Only process pending or previously failed rows")
     ap.add_argument("--mark-absent", action="store_true", help="Mark absent students on portal (default skips absent unless evening schedule)")
+    ap.add_argument("--teacher-id", default="", help="Optional teacher identifier to namespace auth, progress, and report files")
+    ap.add_argument("--teacher-name", default="", help="Optional teacher display name for reports")
+    ap.add_argument(
+        "--filter-by-portal-roster",
+        action="store_true",
+        help="Scan this teacher's Student Manager cards in 200ms and only evaluate matching ITS records",
+    )
     args = ap.parse_args()
 
     cfg_path = ROOT / "config" / "settings.yaml"
@@ -85,7 +92,11 @@ def main() -> int:
 
     from .bot import Bot
 
-    progress_file = ROOT / "state" / f"progress_{run_date}.json"
+    teacher_id = (args.teacher_id or "").strip()
+    teacher_label = (args.teacher_name or teacher_id or "").strip()
+    suffix = f"_{teacher_id}" if teacher_id else ""
+
+    progress_file = ROOT / "state" / f"progress_{run_date}{suffix}.json"
     progress_file.parent.mkdir(exist_ok=True)
     progress = json.loads(progress_file.read_text()) if progress_file.exists() else {}
 
@@ -101,11 +112,26 @@ def main() -> int:
     else:
         actions_to_run = actions
 
-    print(f"\n🚀 Launching browser to process {len(actions_to_run)} student(s)...")
+    print(f"\n🚀 Launching browser{f' for teacher [{teacher_label}]' if teacher_label else ''}...")
 
     retries = cfg["run"].get("max_retries_per_student", 2)
-    with Bot(cfg) as bot:
+    matched_its: set[str] | None = None
+
+    with Bot(cfg, teacher_id=teacher_id or None) as bot:
         bot.ensure_logged_in_and_on_student_manager()
+
+        if args.filter_by_portal_roster:
+            portal_roster_its = bot.get_portal_roster_its()
+            before_count = len(actions_to_run)
+            actions_to_run = [a for a in actions_to_run if a.record.its in portal_roster_its]
+            matched_its = {a.record.its for a in actions_to_run}
+            print(
+                f"🔍 Portal Roster Auto-Discovery{f' ({teacher_label})' if teacher_label else ''}: "
+                f"found {len(portal_roster_its)} student card(s) on portal; "
+                f"matched {len(actions_to_run)} of {before_count} Supabase record(s)."
+            )
+            if not actions_to_run:
+                print("ℹ️ No matching Supabase students on this teacher's portal today. Exiting cleanly.")
 
         for a in actions_to_run:
             its = a.record.its
@@ -119,7 +145,7 @@ def main() -> int:
 
                     shot = ""
                     if result == "NOT_FOUND_ON_PORTAL":
-                        shot = bot.screenshot(f"{run_date}_{its}_not_found")
+                        shot = bot.screenshot(f"{run_date}{suffix}_{its}_not_found")
                         print("  ⚠️ Student not found on portal list. Logged and skipped.")
 
                     progress[its] = {
@@ -131,7 +157,7 @@ def main() -> int:
                 except Exception as e:
                     print(f"  ⚠️ Attempt {attempt + 1} error: {e}")
                     if attempt == retries:
-                        shot = bot.screenshot(f"{run_date}_{its}_fail")
+                        shot = bot.screenshot(f"{run_date}{suffix}_{its}_fail")
                         progress[its] = {
                             "result": "FAILED",
                             "error": str(e)[:300],
@@ -147,17 +173,27 @@ def main() -> int:
             progress_file.write_text(json.dumps(progress, indent=2))
 
     # Generate CSV summary report
-    report_file = ROOT / "reports" / f"report_{run_date}.csv"
+    report_file = ROOT / "reports" / f"report_{run_date}{suffix}.csv"
     report_file.parent.mkdir(exist_ok=True)
+    report_records = [r for r in records if matched_its is None or r.its in matched_its]
     with report_file.open("w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(["Date", "ITS", "Name", "Status", "Result", "Error", "Screenshot"])
-        for r in records:
-            p = progress.get(r.its, {})
-            writer.writerow([
-                run_date, r.its, r.name, r.status.value,
-                p.get("result", "PENDING"), p.get("error", ""), p.get("screenshot", "")
-            ])
+        if teacher_id:
+            writer.writerow(["Date", "Teacher", "ITS", "Name", "Status", "Result", "Error", "Screenshot"])
+            for r in report_records:
+                p = progress.get(r.its, {})
+                writer.writerow([
+                    run_date, teacher_label, r.its, r.name, r.status.value,
+                    p.get("result", "PENDING"), p.get("error", ""), p.get("screenshot", "")
+                ])
+        else:
+            writer.writerow(["Date", "ITS", "Name", "Status", "Result", "Error", "Screenshot"])
+            for r in report_records:
+                p = progress.get(r.its, {})
+                writer.writerow([
+                    run_date, r.its, r.name, r.status.value,
+                    p.get("result", "PENDING"), p.get("error", ""), p.get("screenshot", "")
+                ])
 
     success_count = sum(
         1 for p in progress.values()
@@ -166,7 +202,7 @@ def main() -> int:
     not_found_count = sum(1 for p in progress.values() if p.get("result") == "NOT_FOUND_ON_PORTAL")
     failed_count = sum(1 for p in progress.values() if p.get("result") == "FAILED")
 
-    print(f"\n📊 Summary: {success_count} completed/skipped, {not_found_count} not found on portal, {failed_count} failed.")
+    print(f"\n📊 Summary{f' [{teacher_label}]' if teacher_label else ''}: {success_count} completed/skipped, {not_found_count} not found on portal, {failed_count} failed.")
     print(f"📄 Detailed report saved to: {report_file}")
     return 0 if failed_count == 0 else 2
 

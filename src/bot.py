@@ -17,8 +17,10 @@ AUTH_STATE = ROOT / "state" / "auth.json"
 
 
 class Bot:
-    def __init__(self, cfg: dict):
+    def __init__(self, cfg: dict, teacher_id: str | None = None):
         self.cfg = cfg
+        self.teacher_id = (teacher_id or "").strip() or None
+        self.auth_state = ROOT / "state" / (f"auth_{self.teacher_id}.json" if self.teacher_id else "auth.json")
         self._pw = self._browser = self._ctx = None
         self.page: Page | None = None
         self.frame: FrameLocator | None = None
@@ -35,7 +37,7 @@ class Bot:
         if not is_ci and b.get("channel"):
             launch_kwargs["channel"] = b.get("channel")
         self._browser = self._pw.chromium.launch(**launch_kwargs)
-        kwargs = {"storage_state": str(AUTH_STATE)} if AUTH_STATE.exists() else {}
+        kwargs = {"storage_state": str(self.auth_state)} if self.auth_state.exists() else {}
         self._ctx = self._browser.new_context(
             viewport={"width": 1400, "height": 900},
             **kwargs
@@ -48,7 +50,7 @@ class Bot:
         if self._ctx:
             try:
                 (ROOT / "state").mkdir(exist_ok=True)
-                self._ctx.storage_state(path=str(AUTH_STATE))
+                self._ctx.storage_state(path=str(self.auth_state))
             except Exception:
                 pass
         if self._browser:
@@ -97,6 +99,8 @@ class Bot:
                 p.click(S.LOGIN_SUBMIT)
                 p.wait_for_timeout(4000)
             else:
+                if os.getenv("CI"):
+                    raise RuntimeError("Missing SITE_USERNAME or SITE_PASSWORD in CI environment; cannot prompt interactively.")
                 print("\n" + "=" * 65)
                 print(">>> Please LOG IN in the Chrome window.")
                 print(">>> Once logged in, press ENTER here in the terminal to continue...")
@@ -105,7 +109,7 @@ class Bot:
 
             # Save fresh session state
             (ROOT / "state").mkdir(exist_ok=True)
-            self._ctx.storage_state(path=str(AUTH_STATE))
+            self._ctx.storage_state(path=str(self.auth_state))
             print("Session saved. Navigating to Student Manager...")
             p.goto(mgr_url)
             p.wait_for_timeout(2500)
@@ -127,6 +131,21 @@ class Bot:
             self.screenshot("student_manager_load_failed")
             print(f"❌ Could not load student cards in frame. Current URL: {p.url}")
             raise
+
+    def get_portal_roster_its(self) -> set[str]:
+        """Scan all visible student card buttons in Student Manager to discover this teacher's portal ITS roster."""
+        if not self.frame:
+            return set()
+        self._select_all_alphabet_filter()
+        roster: set[str] = set()
+        buttons = self.frame.locator("button[id^='arr_container']")
+        count = buttons.count()
+        for i in range(count):
+            btn_id = buttons.nth(i).get_attribute("id") or ""
+            its = btn_id.replace("arr_container", "").strip()
+            if its:
+                roster.add(its)
+        return roster
 
     def _confirm_swal(self, frame_or_page=None, timeout_ms: int = 5000, force_cleanup: bool = False) -> str:
         """Dismisses any SweetAlert modal (both in iframe and top page)."""
