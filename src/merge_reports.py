@@ -39,8 +39,9 @@ def load_master_students(excel_path: Path) -> list[dict[str, str]]:
 def main() -> int:
     ap = argparse.ArgumentParser(description="Merge per-teacher evaluation reports into a master CSV")
     ap.add_argument("--input-dir", required=True, type=Path, help="Directory containing per-teacher report_*.csv files")
-    ap.add_argument("--master-excel", required=True, type=Path, help="Path to Daily_Evaluation_AfterSchool.xlsx")
+    ap.add_argument("--master-excel", required=True, type=Path, help="Path to Daily_Evaluation Excel")
     ap.add_argument("--output", required=True, type=Path, help="Output path for consolidated master CSV")
+    ap.add_argument("--title", default="Daily Evaluation Master Summary", help="Summary header title")
     args = ap.parse_args()
 
     csv_files = sorted(args.input_dir.rglob("report_*.csv"))
@@ -106,7 +107,7 @@ def main() -> int:
     total_failed = sum(c["failed"] for c in teacher_stats.values())
 
     lines = [
-        "## After-School Daily Evaluation Master Summary",
+        f"## {args.title}",
         "",
         f"- **Master Supabase Students (with ITS)**: {len(master_students)}",
         f"- **Teachers Processed**: {len(teacher_stats)}",
@@ -132,3 +133,4 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+

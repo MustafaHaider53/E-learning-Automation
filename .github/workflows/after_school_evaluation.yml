@@ -256,7 +256,8 @@ jobs:
           python -m src.merge_reports \
             --input-dir downloaded_reports \
             --master-excel data/Daily_Evaluation_AfterSchool.xlsx \
-            --output "reports/master_report_${{ needs.fetch-and-discover.outputs.run_date }}.csv"
+            --output "reports/master_report_${{ needs.fetch-and-discover.outputs.run_date }}.csv" \
+            --title "After-School Daily Evaluation Master Summary"
 
       - name: Upload Consolidated Master Report
         if: always()
@@ -267,3 +268,4 @@ jobs:
             reports/
             data/Daily_Evaluation_AfterSchool.xlsx
           retention-days: 14
+
