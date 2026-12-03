@@ -475,6 +475,84 @@ def update_excel_file(
     return out_path
 
 
+def save_software_roster_snapshot(
+    target_date: Optional[str] = None,
+    output_path: Optional[Path] = None,
+) -> Path:
+    """Save a complete read-only snapshot of all software students (with class, email,
+    all-time latest Jadeed, and inferred Nizam) for reconciliation & Excel audit reports.
+    """
+    from . import syllabus
+
+    date_str = target_date or today_pkt()
+    out = Path(output_path) if output_path else (BASE_DIR / "state" / f"software_roster_{date_str}.json")
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    # Fetch students with class_name & email (graceful fallback if schema lacks optional columns)
+    students = query_supabase("students", {"select": "id,full_name,its,class_name,email"})
+    if not students:
+        students = query_supabase("students", {"select": "id,full_name,its,email"})
+    if not students:
+        students = query_supabase("students", {"select": "id,full_name,its"})
+
+    # Fetch all historical Jadeed entries in 1 paginated call (ascending so we can infer Nizam + latest)
+    all_jadeed = query_supabase(
+        "jadeed_entries",
+        {
+            "select": "student_id,surah_id,page_number,ayah_number,activity_date,created_at,surahs(number,name_en)",
+            "order": "activity_date.asc,created_at.asc",
+        },
+        max_rows=20000,
+    )
+
+    surah_seq_by_st: Dict[str, List[int]] = {}
+    latest_by_st: Dict[str, Dict[str, Any]] = {}
+    for row in all_jadeed:
+        sid = row.get("student_id")
+        if not sid:
+            continue
+        s_obj = row.get("surahs") or {}
+        if isinstance(s_obj, list):
+            s_obj = s_obj[0] if s_obj else {}
+        s_num = int(s_obj.get("number") or row.get("surah_id") or 0)
+        if s_num:
+            surah_seq_by_st.setdefault(sid, []).append(s_num)
+        latest_by_st[sid] = {
+            "surah_number": s_num,
+            "surah_name": s_obj.get("name_en") or "",
+            "page_number": row.get("page_number"),
+            "ayah_number": row.get("ayah_number"),
+            "activity_date": row.get("activity_date") or "",
+        }
+
+    compiled = []
+    for st in students:
+        name = str(st.get("full_name") or "").strip()
+        if not name or name.lower() in IGNORED_STUDENT_NAMES:
+            continue
+        raw_its = str(st.get("its") or "").split(".")[0].strip()
+        sid = st["id"]
+        compiled.append({
+            "student_id": sid,
+            "its": raw_its,
+            "name": name,
+            "class_name": str(st.get("class_name") or "").strip(),
+            "email": str(st.get("email") or "").strip(),
+            "nizam": syllabus.infer_nizam_from_surahs(surah_seq_by_st.get(sid, [])),
+            "latest_jadeed": latest_by_st.get(sid),
+        })
+
+    payload = {
+        "date": date_str,
+        "generated_at": datetime.now(PKT_TZ).isoformat(),
+        "student_count": len(compiled),
+        "students": compiled,
+    }
+    out.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"[OK] Saved software roster snapshot ({len(compiled)} students) to {out.name}")
+    return out
+
+
 def main():
     import argparse
     parser = argparse.ArgumentParser(description="Fetch today's evaluations from Supabase -> Daily_Evaluation.xlsx")
@@ -485,11 +563,19 @@ def main():
         action="store_true",
         help="Include all Supabase students with valid 8-digit ITS (for After-School / multi-teacher mode)",
     )
+    parser.add_argument(
+        "--snapshot-out",
+        help="Optional path for software roster JSON snapshot (defaults to state/software_roster_<date>.json)",
+    )
     args = parser.parse_args()
 
     evals = fetch_today_evaluations(args.date)
     out = Path(args.output) if args.output else None
     update_excel_file(evals, args.date, output_path=out, dynamic_roster=args.dynamic_roster)
+    try:
+        save_software_roster_snapshot(args.date, output_path=Path(args.snapshot_out) if args.snapshot_out else None)
+    except Exception as e:
+        print(f"[WARN] Could not save software roster snapshot (non-fatal): {e}")
 
 
 if __name__ == "__main__":

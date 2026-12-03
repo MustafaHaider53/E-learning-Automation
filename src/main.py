@@ -100,6 +100,13 @@ def main() -> int:
     progress_file.parent.mkdir(exist_ok=True)
     progress = json.loads(progress_file.read_text()) if progress_file.exists() else {}
 
+    audit_file = ROOT / "state" / f"audit_{run_date}{suffix}.json"
+    audit_data = (
+        json.loads(audit_file.read_text())
+        if audit_file.exists()
+        else {"date": run_date, "teacher_id": teacher_id, "teacher_name": teacher_label or "Main", "portal_roster": {}, "students": {}}
+    )
+
     if args.only_failed:
         actions_to_run = [
             a for a in actions
@@ -119,9 +126,12 @@ def main() -> int:
 
     with Bot(cfg, teacher_id=teacher_id or None) as bot:
         bot.ensure_logged_in_and_on_student_manager()
+        portal_roster = bot.get_portal_roster()
+        audit_data["portal_roster"] = portal_roster
+        audit_file.write_text(json.dumps(audit_data, indent=2, ensure_ascii=False))
 
         if args.filter_by_portal_roster:
-            portal_roster_its = bot.get_portal_roster_its()
+            portal_roster_its = set(portal_roster.keys())
             before_count = len(actions_to_run)
             actions_to_run = [a for a in actions_to_run if a.record.its in portal_roster_its]
             matched_its = {a.record.its for a in actions_to_run}
@@ -153,6 +163,11 @@ def main() -> int:
                         "status": a.record.status.value,
                         "screenshot": shot,
                     }
+                    audit_entry = dict(bot.last_audit or {})
+                    audit_entry["result"] = result
+                    if "marhala" in result.lower() or "ikhtebaar" in result.lower():
+                        audit_entry["marhala_pending"] = True
+                    audit_data["students"][its] = audit_entry
                     break
                 except Exception as e:
                     print(f"  ⚠️ Attempt {attempt + 1} error: {e}")
@@ -164,6 +179,11 @@ def main() -> int:
                             "screenshot": shot,
                             "status": a.record.status.value,
                         }
+                        audit_data["students"][its] = {
+                            **dict(bot.last_audit or {}),
+                            "result": "FAILED",
+                            "error": str(e)[:300],
+                        }
                     # Refresh to clean state
                     try:
                         bot.ensure_logged_in_and_on_student_manager()
@@ -171,6 +191,7 @@ def main() -> int:
                         pass
 
             progress_file.write_text(json.dumps(progress, indent=2))
+            audit_file.write_text(json.dumps(audit_data, indent=2, ensure_ascii=False))
 
     # Generate CSV summary report
     report_file = ROOT / "reports" / f"report_{run_date}{suffix}.csv"

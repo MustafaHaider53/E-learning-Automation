@@ -24,14 +24,16 @@ class Bot:
         self._pw = self._browser = self._ctx = None
         self.page: Page | None = None
         self.frame: FrameLocator | None = None
+        self.last_audit: dict = {}
 
     def __enter__(self):
         import os
         b = self.cfg["browser"]
         self._pw = sync_playwright().start()
-        is_ci = bool(os.getenv("CI") or os.getenv("HEADLESS", "").lower() in ("1", "true", "yes"))
+        is_ci = bool(os.getenv("CI"))
+        is_headless = is_ci or os.getenv("HEADLESS", "").lower() in ("1", "true", "yes")
         launch_kwargs = {
-            "headless": True if is_ci else b.get("headless", False),
+            "headless": True if is_headless else b.get("headless", False),
             "slow_mo": b.get("slow_mo_ms", 200),
         }
         if not is_ci and b.get("channel"):
@@ -132,20 +134,66 @@ class Bot:
             print(f"❌ Could not load student cards in frame. Current URL: {p.url}")
             raise
 
-    def get_portal_roster_its(self) -> set[str]:
-        """Scan all visible student card buttons in Student Manager to discover this teacher's portal ITS roster."""
+    def get_portal_roster(self) -> dict[str, dict]:
+        """Read-only scan of all visible student cards in Student Manager.
+        Returns { its: { 'name': str, 'completed_today': bool, 'no_class_today': bool } }.
+        """
         if not self.frame:
-            return set()
+            return {}
         self._select_all_alphabet_filter()
-        roster: set[str] = set()
+        # Evaluate inside frame DOM in a single fast JS pass (<100ms even for 300+ cards)
+        try:
+            frame_obj = self.page.frame_locator(S.FRAME_STUDENT_MANAGER)
+            cards_data = frame_obj.locator("button[id^='arr_container']").evaluate_all(
+                """(buttons) => {
+                    const out = {};
+                    for (const btn of buttons) {
+                        const rawId = btn.getAttribute('id') || '';
+                        const its = rawId.replace('arr_container', '').trim();
+                        if (!its) continue;
+                        const card = btn.parentElement;
+                        let name = '';
+                        if (card) {
+                            const uname = (card.querySelector('p.user_name')?.innerText || '').trim();
+                            const skill = (card.querySelector('p.skill')?.innerText || '').trim();
+                            name = `${uname} ${skill}`.trim();
+                            if (!name) {
+                                const txt = (card.innerText || '').split(/\\r?\\n/).map(s => s.trim()).filter(Boolean);
+                                for (const line of txt) {
+                                    if (line === its || /^\\d{6,10}$/.test(line)) continue;
+                                    if (/no class|evaluation|completed|cancel|ok/i.test(line)) continue;
+                                    if (line.length >= 3) { name = line; break; }
+                                }
+                            }
+                        }
+                        const statusTitles = [...(card?.querySelectorAll('div.status [title]') || [])].map(e => e.getAttribute('title') || '');
+                        const completed = statusTitles.some(t => /evaluation completed/i.test(t));
+                        const noClassEl = document.querySelector(`div#left_container${CSS.escape(its)}`);
+                        const noClass = noClassEl ? /no class/i.test(noClassEl.innerText || '') : false;
+                        out[its] = { name, completed_today: completed, no_class_today: noClass, status_titles: statusTitles };
+                    }
+                    return out;
+                }"""
+            )
+            if isinstance(cards_data, dict):
+                return cards_data
+        except Exception:
+            pass
+
+        # Fallback: simple button ID scan
+        roster: dict[str, dict] = {}
         buttons = self.frame.locator("button[id^='arr_container']")
         count = buttons.count()
         for i in range(count):
             btn_id = buttons.nth(i).get_attribute("id") or ""
             its = btn_id.replace("arr_container", "").strip()
             if its:
-                roster.add(its)
+                roster[its] = {"name": "", "completed_today": False, "no_class_today": False}
         return roster
+
+    def get_portal_roster_its(self) -> set[str]:
+        """Scan all visible student card buttons in Student Manager to discover this teacher's portal ITS roster."""
+        return set(self.get_portal_roster().keys())
 
     def _confirm_swal(self, frame_or_page=None, timeout_ms: int = 5000, force_cleanup: bool = False) -> str:
         """Dismisses any SweetAlert modal (both in iframe and top page)."""
@@ -458,6 +506,11 @@ class Bot:
 
     def enter(self, act: EntryAction) -> str:
         rec = act.record
+        self.last_audit = {
+            "its": rec.its,
+            "software_surah": rec.jadeed_surat,
+            "software_ayah": rec.jadeed_ayah,
+        }
         self._ensure_on_student_list()
         f = self.frame
         if not f:
@@ -475,6 +528,7 @@ class Bot:
         container = f.locator(S.STUDENT_CONTAINER.format(its=rec.its))
         if self.cfg["run"].get("skip_if_already_completed", True):
             if container.locator(S.EVALUATION_COMPLETED_DOT).count() > 0:
+                self.last_audit["already_completed"] = True
                 return "SKIPPED (Evaluation already completed today on portal)"
 
         # Guard 3: Check "No class Found" / "No class today" banner before click
@@ -483,6 +537,7 @@ class Bot:
             cancel_btn = f.locator(S.NO_CLASS_CANCEL.format(its=rec.its))
             if cancel_btn.count() > 0 and cancel_btn.is_visible():
                 cancel_btn.click()
+            self.last_audit["no_class"] = True
             return "SKIPPED (No class today on portal)"
 
         # Scroll into view and click student arrow
@@ -493,22 +548,31 @@ class Bot:
         self.page.wait_for_timeout(600)
         swal = f.locator(S.SWAL_MODAL)
         if swal.count() > 0:
-            msg = swal.first.inner_text().lower()
+            raw_msg = swal.first.inner_text().strip()
+            msg = raw_msg.lower()
             if "first time" in msg or "evaluating this student for the first time" in msg:
                 self._confirm_swal(force_cleanup=True)
                 self._ensure_on_student_list()
+                self.last_audit["first_time"] = True
                 return "SKIPPED (First time evaluation - skipped per instruction)"
             if "no class" in msg or "class not found" in msg or "not scheduled" in msg:
                 self._confirm_swal(force_cleanup=True)
                 self._ensure_on_student_list()
+                self.last_audit["no_class"] = True
                 return "SKIPPED (No class today alert)"
             if "already completed" in msg or "already evaluated" in msg or "already entered" in msg:
                 self._confirm_swal(force_cleanup=True)
                 self._ensure_on_student_list()
+                self.last_audit["already_completed"] = True
                 return "SKIPPED (Evaluation already completed today on portal)"
             if "marhala" in msg or "ikhtebaar" in msg:
                 self._confirm_swal(force_cleanup=True)
                 self._ensure_on_student_list()
+                self.last_audit.update({
+                    "marhala_pending": True,
+                    "marhala_stage": "card_click",
+                    "portal_message": raw_msg[:200],
+                })
                 return "SKIPPED (Marhala Ikhtebaar pending on portal - evaluation blocked by portal)"
 
         # Determine which section we landed on: Attendance, Murajaah, or Jadeed
@@ -792,6 +856,13 @@ class Bot:
                     web_surah_num, web_ayah = prev_pos
                     # Compare using Misri Quran Syllabus progression (Phase 1: 114 down to 46, Phase 2: 1 up to 45)
                     cmp = syllabus.compare_progress(web_surah_num, web_ayah, rec.jadeed_surat, rec.jadeed_ayah)
+                    self.last_audit.update({
+                        "web_surah": web_surah_num,
+                        "web_ayah": web_ayah,
+                        "web_raw": prev_hifz_text[:200],
+                        "cmp": cmp,
+                        "position": "AHEAD" if cmp > 0 else ("SYNCED" if cmp == 0 else "BEHIND"),
+                    })
 
                     # If website is already forward or matched (cmp >= 0), skip Jadeed
                     if cmp >= 0:
@@ -853,9 +924,16 @@ class Bot:
 
                 return f"DONE (Jadeed updated to {actual_surah_name} Ayah {actual_ayah})"
             except RuntimeError as e:
+                err_str = str(e)
+                if "marhala" in err_str.lower() or "ikhtebaar" in err_str.lower():
+                    self.last_audit.update({
+                        "marhala_pending": True,
+                        "marhala_stage": "jadeed",
+                        "portal_message": err_str[:200],
+                    })
                 self._confirm_swal(force_cleanup=True)
                 self._ensure_on_student_list()
-                return f"SKIPPED ({str(e)})"
+                return f"SKIPPED ({err_str})"
 
         self._ensure_on_student_list()
         return "DONE"
