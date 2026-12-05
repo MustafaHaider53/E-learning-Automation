@@ -210,10 +210,46 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
         max_rows=10000,
     )
     latest_hist_jadeed: Dict[str, Dict[str, Any]] = {}
+    hist_surah_seq: Dict[str, List[int]] = {}
     for h in recent_hist_entries:
         st_id = h.get("student_id")
         if st_id and st_id not in latest_hist_jadeed:
             latest_hist_jadeed[st_id] = h
+    # Build chronological (oldest -> newest) Surah sequence per student for Old/New Nizam inference
+    for h in reversed(recent_hist_entries):
+        st_id = h.get("student_id")
+        if not st_id:
+            continue
+        s_obj = h.get("surahs") or {}
+        if isinstance(s_obj, list):
+            s_obj = s_obj[0] if s_obj else {}
+        s_num = int(s_obj.get("number") or h.get("surah_id") or 0)
+        if s_num:
+            hist_surah_seq.setdefault(st_id, []).append(s_num)
+
+    # Also fetch recent Murajat Siparas (last 120 days) for single-entry Old Nizam fallback
+    recent_hist_murajat = query_supabase(
+        "listening_sessions",
+        {
+            "select": "student_id,page_number",
+            "mode": "eq.murajat",
+            "activity_date": f"gte.{cutoff_date}",
+        },
+        max_rows=10000,
+    )
+    hist_murajat_juz: Dict[str, List[int]] = {}
+    for m in recent_hist_murajat:
+        st_id = m.get("student_id")
+        p_num = m.get("page_number")
+        if st_id and p_num is not None:
+            try:
+                j_int = int(p_num)
+                if 1 <= j_int <= 30:
+                    hist_murajat_juz.setdefault(st_id, []).append(j_int)
+            except (ValueError, TypeError):
+                pass
+
+    from . import syllabus
 
     # Map compiled records per student
     records = []
@@ -280,6 +316,18 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
                 ayah_val = h.get("ayah_number")
                 jadeed_marks_val = marks_list[0] if marks_list else 8
 
+        # Infer student Nizam ('old' vs 'new') from chronological Jadeed history + Murajat fallback
+        st_seq = list(hist_surah_seq.get(st_id, []))
+        for j_row in st_jadeed:
+            so = j_row.get("surahs") or {}
+            if isinstance(so, list):
+                so = so[0] if so else {}
+            sn = int(so.get("number") or j_row.get("surah_id") or 0)
+            if sn and (not st_seq or st_seq[-1] != sn):
+                st_seq.append(sn)
+        st_mr_juz = list(hist_murajat_juz.get(st_id, [])) + juz_list
+        st_nizam = syllabus.infer_nizam_from_surahs(st_seq, murajat_juz=st_mr_juz)
+
         # Per user instruction: "no absences in any case" - all students are marked present
         records.append({
             "student_id": st_id,
@@ -291,6 +339,7 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
             "surat": surat_val,
             "ayah": ayah_val,
             "marks": jadeed_marks_val,
+            "nizam": st_nizam,
         })
 
     return records
@@ -370,11 +419,14 @@ def update_excel_file(
         ws = wb["Daily Evaluation"] if "Daily Evaluation" in wb.sheetnames else wb.active
         if ws.max_row > 1:
             ws.delete_rows(2, ws.max_row - 1)
+        # Ensure Nizam header exists in column 10 even on pre-existing workbooks
+        if str(ws.cell(row=1, column=10).value or "").strip().lower() != "nizam":
+            ws.cell(row=1, column=10, value="Nizam")
     else:
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.title = "Daily Evaluation"
-        _write_row(ws, 1, ["Date", "ITS", "Name", "Status", "Juz", "Juz Marks", "Surat", "Ayah", "Marks"])
+        _write_row(ws, 1, ["Date", "ITS", "Name", "Status", "Juz", "Juz Marks", "Surat", "Ayah", "Marks", "Nizam"])
 
     def ev_values(its: str, name: str, ev: Optional[Dict[str, Any]]) -> List[Any]:
         # User Rule: "no absences in any case" -> all students are present
@@ -389,8 +441,9 @@ def update_excel_file(
                 ev.get("surat"),
                 ev.get("ayah"),
                 ev.get("marks") or 8,
+                ev.get("nizam") or "new",
             ]
-        return [date_str, its, name, "present", None, None, None, None, 8]
+        return [date_str, its, name, "present", None, None, None, None, 8, "new"]
 
     row_idx = 2
     present = 0
@@ -418,7 +471,8 @@ def update_excel_file(
                 rec_juz = ev.get("juz") or "-"
                 rec_marks = ev.get("juz_marks") or "-"
                 rec_jadeed = f"{ev.get('surat')} Ayah {ev.get('ayah')}" if ev.get("surat") else "-"
-                print(f"  [+] {raw_its} {name}: PRESENT | Murajat Juz: {rec_juz} (Marks: {rec_marks}) | Jadeed: {rec_jadeed}")
+                nz_tag = " [OLD NIZAM]" if ev.get("nizam") == "old" else ""
+                print(f"  [+] {raw_its} {name}{nz_tag}: PRESENT | Murajat Juz: {rec_juz} (Marks: {rec_marks}) | Jadeed: {rec_jadeed}")
             else:
                 print(f"  [+] {raw_its} {name}: PRESENT (no recitation today -> Murajaah will auto-select)")
             _write_row(ws, row_idx, vals)
@@ -525,6 +579,23 @@ def save_software_roster_snapshot(
             "activity_date": row.get("activity_date") or "",
         }
 
+    all_murajat = query_supabase(
+        "listening_sessions",
+        {"select": "student_id,page_number", "mode": "eq.murajat"},
+        max_rows=20000,
+    )
+    murajat_juz_by_st: Dict[str, List[int]] = {}
+    for m in all_murajat:
+        sid = m.get("student_id")
+        p_num = m.get("page_number")
+        if sid and p_num is not None:
+            try:
+                j_int = int(p_num)
+                if 1 <= j_int <= 30:
+                    murajat_juz_by_st.setdefault(sid, []).append(j_int)
+            except (ValueError, TypeError):
+                pass
+
     compiled = []
     for st in students:
         name = str(st.get("full_name") or "").strip()
@@ -538,7 +609,10 @@ def save_software_roster_snapshot(
             "name": name,
             "class_name": str(st.get("class_name") or "").strip(),
             "email": str(st.get("email") or "").strip(),
-            "nizam": syllabus.infer_nizam_from_surahs(surah_seq_by_st.get(sid, [])),
+            "nizam": syllabus.infer_nizam_from_surahs(
+                surah_seq_by_st.get(sid, []),
+                murajat_juz=murajat_juz_by_st.get(sid, []),
+            ),
             "latest_jadeed": latest_by_st.get(sid),
         })
 

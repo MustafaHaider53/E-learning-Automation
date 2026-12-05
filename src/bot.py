@@ -328,7 +328,12 @@ class Bot:
 
         return last_valid_val
 
-    def _set_jadeed_surah(self, frame: FrameLocator, target_surah: str | int) -> tuple[bool, str, int]:
+    def _set_jadeed_surah(
+        self,
+        frame: FrameLocator,
+        target_surah: str | int,
+        nizam: str = "new",
+    ) -> tuple[bool, str, int]:
         """Navigate the Surah wheel to target_surah or the best available Surah towards target.
 
         Returns (is_exact_match, selected_surah_name, selected_surah_no).
@@ -351,7 +356,7 @@ class Bot:
             return (False, res[1] if res else cur_text, res[0] if res else 0)
 
         target_num, target_name, _ = target_res
-        target_rank = syllabus.syllabus_rank(target_num, 1)
+        target_rank = syllabus.syllabus_rank(target_num, 1, nizam=nizam)
 
         def _get_cur_surah() -> tuple[int, str] | None:
             txt = cur_loc.inner_text().strip()
@@ -418,11 +423,11 @@ class Bot:
             last_txt = cur_txt
 
         # If target was not found on the wheel, pick best available Surah towards target:
-        # Highest syllabus rank <= target_rank
+        # Highest syllabus rank <= target_rank in this student's Nizam (old or new)
         valid_candidates = [
-            (s_no, s_name, syllabus.syllabus_rank(s_no, 1))
+            (s_no, s_name, syllabus.syllabus_rank(s_no, 1, nizam=nizam))
             for s_no, s_name in seen_surahs.items()
-            if syllabus.syllabus_rank(s_no, 1) <= target_rank
+            if syllabus.syllabus_rank(s_no, 1, nizam=nizam) <= target_rank
         ]
 
         if valid_candidates:
@@ -430,7 +435,7 @@ class Bot:
         elif seen_surahs:
             best_no, best_name = min(
                 seen_surahs.items(),
-                key=lambda item: abs(syllabus.syllabus_rank(item[0], 1) - target_rank)
+                key=lambda item: abs(syllabus.syllabus_rank(item[0], 1, nizam=nizam) - target_rank)
             )
         else:
             info = _get_cur_surah()
@@ -851,12 +856,16 @@ class Bot:
                             prev_hifz_text = candidate
                     self.page.wait_for_timeout(500)
 
+                student_nizam = "old" if str(getattr(rec, "nizam", "new") or "new").strip().lower() == "old" else "new"
                 prev_pos = syllabus.parse_web_previous_hifz(prev_hifz_text)
                 if prev_pos:
                     web_surah_num, web_ayah = prev_pos
-                    # Compare using Misri Quran Syllabus progression (Phase 1: 114 down to 46, Phase 2: 1 up to 45)
-                    cmp = syllabus.compare_progress(web_surah_num, web_ayah, rec.jadeed_surat, rec.jadeed_ayah)
+                    # Compare using this student's Nizam ('old': 30 rev then 1->29 fwd, 'new': 30->26 rev then 1->25 fwd)
+                    cmp = syllabus.compare_progress(
+                        web_surah_num, web_ayah, rec.jadeed_surat, rec.jadeed_ayah, nizam=student_nizam
+                    )
                     self.last_audit.update({
+                        "nizam": student_nizam,
                         "web_surah": web_surah_num,
                         "web_ayah": web_ayah,
                         "web_raw": prev_hifz_text[:200],
@@ -866,7 +875,7 @@ class Bot:
 
                     # If website is already forward or matched (cmp >= 0), skip Jadeed
                     if cmp >= 0:
-                        print(f"  ℹ️ Portal is already forward/matched ({prev_hifz_text}). Skipping Jadeed.")
+                        print(f"  ℹ️ Portal is already forward/matched [{student_nizam} nizam] ({prev_hifz_text}). Skipping Jadeed.")
                         skip_btn = f.locator(S.JADEED_SKIP)
                         if skip_btn.count() > 0 and skip_btn.first.is_visible():
                             skip_btn.first.click()
@@ -875,10 +884,12 @@ class Bot:
                         self._ensure_on_student_list()
                         return f"DONE (Jadeed skipped: portal already at/ahead of target at Surah {web_surah_num}:{web_ayah})"
                     else:
-                        print(f"  ℹ️ Portal is backward ({prev_hifz_text}). Advancing to target {rec.jadeed_surat} Ayah {rec.jadeed_ayah}...")
+                        print(f"  ℹ️ Portal is backward [{student_nizam} nizam] ({prev_hifz_text}). Advancing to target {rec.jadeed_surat} Ayah {rec.jadeed_ayah}...")
 
                 # Step to target Surah & Ayah
-                is_exact, actual_surah_name, actual_surah_no = self._set_jadeed_surah(f, rec.jadeed_surat)
+                is_exact, actual_surah_name, actual_surah_no = self._set_jadeed_surah(
+                    f, rec.jadeed_surat, nizam=student_nizam
+                )
 
                 # Wait for Ayah wheel to update to the selected Surah
                 self.page.wait_for_timeout(600)

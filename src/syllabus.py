@@ -75,23 +75,38 @@ def syllabus_rank(surah: int | str, ayah: int | str, nizam: str = "new") -> int:
     return offsets[s_num] + a_num
 
 
-def infer_nizam_from_surahs(chronological_surah_nums: list[int]) -> str:
-    """Infer 'old' (30 rev, 1->29 fwd) vs 'new' (30->26 rev, 1->25 fwd) from student Surah history."""
-    if not chronological_surah_nums or len(chronological_surah_nums) < 2:
-        return "new"
+def infer_nizam_from_surahs(
+    chronological_surah_nums: list[int],
+    murajat_juz: list[int] | None = None,
+) -> str:
+    """Infer 'old' (30 rev, 1->29 fwd) vs 'new' (30->26 rev, 1->25 fwd) from student history.
+
+    Primary signal: directional transitions in chronological Jadeed Surah history.
+    Secondary fallback (only when Jadeed has 0 directional signals and latest Surah is in
+    Juz 26-29, i.e. Surahs 46..77): Murajat in Siparas 5..25 proves Old Nizam because
+    New Nizam students finish Juz 26-30 before memorizing Juz 1-25.
+    """
     old_signals = 0
     new_signals = 0
-    for i in range(1, len(chronological_surah_nums)):
-        p, c = int(chronological_surah_nums[i - 1]), int(chronological_surah_nums[i])
-        if p == c or p == 1 or c == 1:
-            continue
-        if 46 <= c <= 77 and 2 <= p < c:
-            old_signals += 1
-        if 46 <= c <= 77 and c < p <= 114:
-            new_signals += 1
-        if p == 46 and c == 2:
-            new_signals += 2
-    return "old" if old_signals > new_signals else "new"
+    if chronological_surah_nums and len(chronological_surah_nums) >= 2:
+        for i in range(1, len(chronological_surah_nums)):
+            p, c = int(chronological_surah_nums[i - 1]), int(chronological_surah_nums[i])
+            if p == c or p == 1 or c == 1:
+                continue
+            if 46 <= c <= 77 and 2 <= p < c:
+                old_signals += 1
+            if 46 <= c <= 77 and c < p <= 114:
+                new_signals += 1
+            if p == 46 and c == 2:
+                new_signals += 2
+    if old_signals != new_signals:
+        return "old" if old_signals > new_signals else "new"
+
+    if chronological_surah_nums and murajat_juz:
+        latest_s = int(chronological_surah_nums[-1])
+        if 46 <= latest_s <= 77 and any(5 <= int(j) <= 25 for j in murajat_juz):
+            return "old"
+    return "new"
 
 
 def approx_mushaf_page(surah: int | str, ayah: int | str) -> float:

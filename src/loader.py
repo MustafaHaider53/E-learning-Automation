@@ -83,11 +83,13 @@ def load(path: Path, cfg: dict, default_date: str | None = None
                 status = Status.PRESENT
 
         marhala_pending = _to_bool(_get_field(r, "marhala_pending", "marhala", "pending"))
+        raw_nizam = _get_field(r, "nizam").strip().lower()
+        nizam = "old" if raw_nizam == "old" else "new"
         remarks = _get_field(r, "remarks", "notes").strip()
 
         rec = StudentRecord(
             row=i, date=date_str, its=its, name=name,
-            status=status, marhala_pending=marhala_pending, remarks=remarks
+            status=status, marhala_pending=marhala_pending, nizam=nizam, remarks=remarks
         )
 
         # Murajaah / Tasmee parsing (Juz)

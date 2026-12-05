@@ -45,6 +45,7 @@ class StudentRecord:
     jadeed_page: int | None = None
     jadeed_marks: int | None = None
     marhala_pending: bool = False
+    nizam: str = "new"
     remarks: str = ""
 
 
