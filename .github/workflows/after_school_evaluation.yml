@@ -27,7 +27,7 @@ jobs:
     name: Fetch After-School Supabase Data
     runs-on: ubuntu-latest
     outputs:
-      teachers: ${{ steps.discover.outputs.teachers }}
+      indices: ${{ steps.discover.outputs.indices }}
       run_date: ${{ steps.fetch.outputs.run_date }}
       should_run: ${{ steps.cutoff.outputs.should_run }}
 
@@ -104,23 +104,22 @@ jobs:
           teachers = json.loads(raw)
           t_filter = os.environ.get("TEACHER_FILTER", "").strip().lower()
 
-          # Emit ONLY index + safe display slug/name (never read/mask passwords here so numeric
-          # passwords like ITS numbers never trigger GitHub's 'Skip output since it may contain secret' guard!)
-          matrix = []
+          # Emit ONLY comma-separated numeric indices (e.g. "0,1,2,3,4,5,6") with zero names/JSON
+          # so GitHub Actions' multi-line secret scanner never flags the output.
+          indices = []
           for idx, t in enumerate(teachers):
-              tid = str(t["id"]).strip()
-              tname = str(t.get("name") or f"Teacher {idx + 1}").strip()
+              tid = str(t.get("id", "")).strip()
               if t_filter and tid.lower() != t_filter:
                   continue
-              matrix.append({"idx": idx, "slug": f"t{idx + 1}", "name": tname})
+              indices.append(str(idx))
 
-          if not matrix:
+          if not indices:
               print(f"::error::No matching teachers found (filter='{t_filter}').")
               sys.exit(1)
 
-          print(f"Discovered {len(matrix)} teacher worker(s): {[m['name'] for m in matrix]}")
+          print(f"Discovered {len(indices)} teacher worker(s) (indices: {','.join(indices)})")
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write(f"teachers={json.dumps(matrix)}\n")
+              f.write(f"indices={','.join(indices)}\n")
           EOF
 
       - name: Upload Fetched After-School Data
@@ -134,14 +133,14 @@ jobs:
           retention-days: 7
 
   evaluate-teacher:
-    name: Evaluate (${{ matrix.teacher.name }})
+    name: Evaluate Teacher #${{ matrix.teacher_idx }}
     needs: fetch-and-discover
     if: needs.fetch-and-discover.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        teacher: ${{ fromJson(needs.fetch-and-discover.outputs.teachers) }}
+        teacher_idx: ${{ fromJson(format('[{0}]', needs.fetch-and-discover.outputs.indices)) }}
 
     steps:
       - name: Checkout Code
@@ -171,7 +170,7 @@ jobs:
       - name: Load Teacher Credentials Safely
         env:
           TEACHERS_JSON: ${{ secrets.AFTER_SCHOOL_TEACHERS_JSON }}
-          CURRENT_TEACHER_IDX: ${{ matrix.teacher.idx }}
+          CURRENT_TEACHER_IDX: ${{ matrix.teacher_idx }}
         run: |
           python3 - << 'EOF'
           import json, os, sys
@@ -184,18 +183,21 @@ jobs:
           match = teachers[idx]
 
           tid = str(match["id"]).strip()
+          tname = str(match.get("name") or tid).strip()
           uname = str(match["username"]).strip()
           pwd = str(match["password"]).strip()
           print(f"::add-mask::{uname}")
           print(f"::add-mask::{pwd}")
+          print(f"Loaded worker #{idx}: {tname} ({tid})")
 
           with open(os.environ["GITHUB_ENV"], "a") as f:
               f.write(f"TEACHER_ID={tid}\n")
+              f.write(f"TEACHER_NAME={tname}\n")
               f.write(f"SITE_USERNAME={uname}\n")
               f.write(f"SITE_PASSWORD={pwd}\n")
           EOF
 
-      - name: Run Portal Automation for ${{ matrix.teacher.name }}
+      - name: Run Portal Automation for Teacher #${{ matrix.teacher_idx }}
         env:
           CI: "true"
           DRY_RUN: ${{ inputs.dry_run }}
@@ -208,7 +210,7 @@ jobs:
             --file data/Daily_Evaluation_AfterSchool.xlsx \
             --date "${{ needs.fetch-and-discover.outputs.run_date }}" \
             --teacher-id "$TEACHER_ID" \
-            --teacher-name "${{ matrix.teacher.name }}" \
+            --teacher-name "$TEACHER_NAME" \
             --filter-by-portal-roster \
             $EXTRA_ARGS
 
@@ -216,7 +218,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: after-school-report-${{ matrix.teacher.slug }}
+          name: after-school-report-t${{ matrix.teacher_idx }}
           path: |
             reports/
             screenshots/
