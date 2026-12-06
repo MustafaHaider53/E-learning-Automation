@@ -1,9 +1,8 @@
 name: After-School Multi-Teacher Evaluation
 
 'on':
-  schedule:
-    # Runs Mon–Fri at 9:30 PM PKT (16:30 UTC) — After-School is Mon–Fri (Sat & Sun off)
-    - cron: '30 16 * * 1-5'
+  # Scheduled Mon–Fri at 9:35 PM PKT (16:35 UTC) via Supabase pg_cron -> workflow_dispatch
+  # (GitHub's native cron schedule was removed because it delayed runs by 6-21 hours past midnight)
   workflow_dispatch:
     inputs:
       target_date:
