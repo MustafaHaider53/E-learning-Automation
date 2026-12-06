@@ -18,30 +18,58 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: PKT Schedule Cutoff Guard
+        id: cutoff
+        run: |
+          python3 - << 'EOF'
+          import os
+          from datetime import datetime, timezone, timedelta
+
+          event = os.getenv("GITHUB_EVENT_NAME", "")
+          pkt_now = datetime.now(timezone(timedelta(hours=5)))
+          print(f"Current PKT time: {pkt_now.strftime('%Y-%m-%d %H:%M:%S')} | Event: {event}")
+
+          # If GitHub delays a scheduled run past 11:30 PM PKT into the next morning, abort safely
+          if event == "schedule" and (pkt_now.hour < 18 or (pkt_now.hour == 23 and pkt_now.minute >= 30)):
+              print("::warning::GitHub delayed this scheduled run outside the safe evening PKT window. Skipping so we do not mark next morning's students absent.")
+              should_run = "false"
+          else:
+              should_run = "true"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"should_run={should_run}\n")
+          EOF
+
       - name: Checkout Code
+        if: steps.cutoff.outputs.should_run == 'true'
         uses: actions/checkout@v4
 
       - name: Set up Python
+        if: steps.cutoff.outputs.should_run == 'true'
         uses: actions/setup-python@v5
         with:
           python-version: '3.11'
           cache: 'pip'
 
       - name: Install Python Dependencies
+        if: steps.cutoff.outputs.should_run == 'true'
         run: |
           pip install --upgrade pip
           pip install -r requirements.txt
 
       - name: Install Playwright & Linux Browser Dependencies
+        if: steps.cutoff.outputs.should_run == 'true'
         run: |
           playwright install chromium --with-deps
 
       - name: Restore Portal Login Session
+        if: steps.cutoff.outputs.should_run == 'true'
         run: |
           mkdir -p state
           echo '${{ secrets.PORTAL_AUTH_JSON }}' > state/auth.json
 
       - name: Run Daily Evaluation Script
+        if: steps.cutoff.outputs.should_run == 'true'
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
@@ -58,7 +86,7 @@ jobs:
           ./run_daily.sh
 
       - name: Upload Run Artifacts (Reports & Screenshots)
-        if: always()
+        if: always() && steps.cutoff.outputs.should_run == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: daily-run-${{ github.run_id }}

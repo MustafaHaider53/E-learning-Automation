@@ -21,6 +21,11 @@ name: After-School Multi-Teacher Evaluation
         required: false
         default: false
         type: boolean
+      mark_absent:
+        description: 'Mark absent students on portal (check only if finalizing evaluations for the day)'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   fetch-and-discover:
@@ -201,6 +206,8 @@ jobs:
         env:
           CI: "true"
           DRY_RUN: ${{ inputs.dry_run }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          MARK_ABSENT: ${{ github.event_name == 'schedule' || inputs.mark_absent == true }}
         run: |
           EXTRA_ARGS=""
           if [ "$DRY_RUN" = "true" ]; then
