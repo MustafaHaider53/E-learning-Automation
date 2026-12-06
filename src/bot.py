@@ -96,13 +96,68 @@ class Bot:
 
             if uname and pwd:
                 print(f"Logging in automatically as {uname}...")
-                p.fill(S.LOGIN_USERNAME, uname)
-                p.fill(S.LOGIN_PASSWORD, pwd)
-                p.click(S.LOGIN_SUBMIT)
-                p.wait_for_timeout(4000)
+                login_dialogs: list[str] = []
+
+                def _on_login_dialog(dlg):
+                    login_dialogs.append(dlg.message)
+                    try:
+                        dlg.accept()
+                    except Exception:
+                        pass
+
+                p.on("dialog", _on_login_dialog)
+                try:
+                    p.fill(S.LOGIN_USERNAME, uname)
+                    p.fill(S.LOGIN_PASSWORD, pwd)
+                    p.locator(S.LOGIN_SUBMIT).click(timeout=25000, no_wait_after=True)
+                    for _ in range(16):
+                        p.wait_for_timeout(500)
+                        u_now = p.url.lower()
+                        if (
+                            "teacher.elearningquran.com" in u_now
+                            or "teachers.elearningquran.com" in u_now
+                        ) and "login" not in u_now:
+                            break
+                        if login_dialogs:
+                            break
+                    p.wait_for_timeout(1000)
+                finally:
+                    try:
+                        p.remove_listener("dialog", _on_login_dialog)
+                    except Exception:
+                        pass
+
+                u_after = p.url.lower()
+                logged_in_ok = (
+                    "teacher.elearningquran.com" in u_after
+                    or "teachers.elearningquran.com" in u_after
+                ) and "login" not in u_after
+                if not logged_in_ok:
+                    err_parts = list(login_dialogs)
+                    try:
+                        inline_err = p.evaluate(
+                            """() => {
+                                const sels = ['.swal-text', '.swal-title', '[id*="lblErr"]', '[id*="lblMsg"]', '.alert-danger', '.text-danger', '#lblMessage'];
+                                const found = [];
+                                for (const s of sels) {
+                                    document.querySelectorAll(s).forEach(el => {
+                                        const t = (el.innerText || '').trim();
+                                        if (t && t.length > 2) found.push(t);
+                                    });
+                                }
+                                return [...new Set(found)].join(' | ');
+                            }"""
+                        )
+                        if inline_err:
+                            err_parts.append(inline_err)
+                    except Exception:
+                        pass
+                    self.screenshot("login_failed")
+                    detail = " | ".join(err_parts) if err_parts else f"Did not redirect to Teacher Portal (stayed on {p.url})"
+                    raise RuntimeError(f"LOGIN_ERROR: {detail}")
             else:
                 if os.getenv("CI"):
-                    raise RuntimeError("Missing SITE_USERNAME or SITE_PASSWORD in CI environment; cannot prompt interactively.")
+                    raise RuntimeError("LOGIN_ERROR: Missing SITE_USERNAME or SITE_PASSWORD in CI environment.")
                 print("\n" + "=" * 65)
                 print(">>> Please LOG IN in the Chrome window.")
                 print(">>> Once logged in, press ENTER here in the terminal to continue...")
@@ -125,14 +180,25 @@ class Bot:
                 p.wait_for_timeout(3000)
 
         self.frame = p.frame_locator(S.FRAME_STUDENT_MANAGER)
+        # Click 'ALL' alphabet filter FIRST so teachers with 0 students starting with 'A'
+        # (e.g. Abbas Khuzema) still load all their students instead of timing out!
         try:
-            self.frame.locator("button[id^='arr_container']").first.wait_for(timeout=25000)
-            print("✅ Student Manager successfully loaded.")
+            self.frame.locator(S.ALPHABET_ALL_BTN).last.wait_for(timeout=15000)
             self._select_all_alphabet_filter()
-        except Exception as e:
-            self.screenshot("student_manager_load_failed")
-            print(f"❌ Could not load student cards in frame. Current URL: {p.url}")
-            raise
+        except Exception:
+            pass
+
+        try:
+            self.frame.locator("button[id^='arr_container']").first.wait_for(timeout=20000)
+            print("✅ Student Manager successfully loaded.")
+        except Exception:
+            # Verify whether the Student Manager frame actually loaded (just with 0 students)
+            if p.locator(S.FRAME_STUDENT_MANAGER).count() > 0 and self.frame.locator(S.ALPHABET_ALL_BTN).count() > 0:
+                print("ℹ️ Student Manager loaded with 0 student cards for this teacher.")
+            else:
+                self.screenshot("student_manager_load_failed")
+                print(f"❌ Could not load student cards in frame. Current URL: {p.url}")
+                raise
 
     def get_portal_roster(self) -> dict[str, dict]:
         """Read-only scan of all visible student cards in Student Manager.

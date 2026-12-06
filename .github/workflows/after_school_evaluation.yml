@@ -1,9 +1,9 @@
 name: After-School Multi-Teacher Evaluation
 
 'on':
-  # Uncomment when ready to enable automatic daily schedule (with PKT cutoff guard):
-  # schedule:
-  #   - cron: '30 16 * * *' # 9:30 PM PKT (16:30 UTC)
+  schedule:
+    # Runs Mon–Fri at 9:30 PM PKT (16:30 UTC) — After-School is Mon–Fri (Sat & Sun off)
+    - cron: '30 16 * * 1-5'
   workflow_dispatch:
     inputs:
       target_date:
@@ -130,7 +130,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: after-school-data
-          path: data/Daily_Evaluation_AfterSchool.xlsx
+          path: |
+            data/Daily_Evaluation_AfterSchool.xlsx
+            state/software_roster_*.json
           retention-days: 7
 
   evaluate-teacher:
@@ -166,7 +168,7 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: after-school-data
-          path: data/
+          path: .
 
       - name: Load Teacher Credentials Safely
         env:
@@ -218,6 +220,7 @@ jobs:
           path: |
             reports/
             screenshots/
+            state/audit_*.json
           if-no-files-found: ignore
           retention-days: 14
 
@@ -236,14 +239,14 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install openpyxl
-        run: pip install openpyxl
+      - name: Install Minimal Dependencies
+        run: pip install openpyxl python-dotenv
 
       - name: Download Shared Data
         uses: actions/download-artifact@v4
         with:
           name: after-school-data
-          path: data/
+          path: .
 
       - name: Download All Teacher Reports
         uses: actions/download-artifact@v4
@@ -258,6 +261,20 @@ jobs:
             --master-excel data/Daily_Evaluation_AfterSchool.xlsx \
             --output "reports/master_report_${{ needs.fetch-and-discover.outputs.run_date }}.csv" \
             --title "After-School Daily Evaluation Master Summary"
+
+      - name: Build 8-Tab Reconciliation Excel & Login Error Alert
+        env:
+          SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+          SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        run: |
+          RUN_DATE="${{ needs.fetch-and-discover.outputs.run_date }}"
+          python -m src.build_audit_excel \
+            --program After-School \
+            --date "$RUN_DATE" \
+            --software-snapshot "state/software_roster_${RUN_DATE}.json" \
+            --audit-glob "downloaded_reports/**/audit_${RUN_DATE}*.json" \
+            --send-alert || true
 
       - name: Upload Consolidated Master Report
         if: always()

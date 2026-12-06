@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import os
 import sys
 from datetime import date
 from pathlib import Path
@@ -125,7 +126,25 @@ def main() -> int:
     matched_its: set[str] | None = None
 
     with Bot(cfg, teacher_id=teacher_id or None) as bot:
-        bot.ensure_logged_in_and_on_student_manager()
+        try:
+            bot.ensure_logged_in_and_on_student_manager()
+            audit_data["login_status"] = "OK"
+            audit_data["login_error"] = ""
+        except Exception as login_exc:
+            err_msg = str(login_exc)[:350]
+            print(f"❌ Portal login failed{f' for [{teacher_label}]' if teacher_label else ''}: {err_msg}")
+            audit_data["login_status"] = "LOGIN_ERROR"
+            audit_data["login_error"] = err_msg
+            audit_data["username"] = os.environ.get("SITE_USERNAME", "").strip()
+            audit_file.write_text(json.dumps(audit_data, indent=2, ensure_ascii=False))
+            report_file = ROOT / "reports" / f"report_{run_date}{suffix}.csv"
+            report_file.parent.mkdir(exist_ok=True)
+            with report_file.open("w", newline="", encoding="utf-8") as f:
+                writer = csv.writer(f)
+                writer.writerow(["Date", "Teacher", "ITS", "Name", "Status", "Result", "Error", "Screenshot"])
+                writer.writerow([run_date, teacher_label or "Main", "-", teacher_label or "Main", "error", "LOGIN_ERROR", err_msg, ""])
+            return 2
+
         portal_roster = bot.get_portal_roster()
         audit_data["portal_roster"] = portal_roster
         audit_file.write_text(json.dumps(audit_data, indent=2, ensure_ascii=False))

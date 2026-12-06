@@ -79,11 +79,19 @@ def _reconcile(
         else:
             sw_missing_its.append(st)
 
-    # Merge portal rosters across all teacher accounts (track which teacher holds each ITS)
+    # Merge portal rosters across all teacher accounts (track which teacher holds each ITS + login errors)
     portal_by_its: dict[str, dict[str, Any]] = {}
     audit_by_its: dict[str, dict[str, Any]] = {}
+    login_errors: list[dict[str, Any]] = []
     for ta in teacher_audits:
         t_name = str(ta.get("teacher_name") or ta.get("teacher_id") or "Main").strip()
+        if ta.get("login_status") == "LOGIN_ERROR" or ta.get("login_error"):
+            login_errors.append({
+                "teacher_id": str(ta.get("teacher_id") or "").strip(),
+                "teacher_name": t_name,
+                "username": str(ta.get("username") or "").strip(),
+                "error": str(ta.get("login_error") or "Login failed").strip(),
+            })
         for raw_its, card in (ta.get("portal_roster") or {}).items():
             its = _clean_its(raw_its)
             if not its:
@@ -273,6 +281,7 @@ def _reconcile(
             "portal_only": len(portal_only),
             "software_only": len(software_only),
             "synced_other": len(synced_other),
+            "login_errors": len(login_errors),
         },
         "behind": behind,
         "ahead": ahead,
@@ -280,6 +289,7 @@ def _reconcile(
         "portal_only": portal_only,
         "software_only": software_only,
         "synced_other": synced_other,
+        "login_errors": login_errors,
     }
 
 
@@ -345,6 +355,7 @@ def write_master_excel(rec: dict[str, Any], program: str, run_date: str, out_pat
         ["4. Present on eLearning ONLY", c["portal_only"], "Exists on portal but missing from our software"],
         ["5. Present in Software ONLY", c["software_only"], "Exists in software but no card on eLearning portal"],
         ["6. Synced & Other Matched", c["synced_other"], "Exact match, Already Completed, First-Time, No Class, or No Jadeed yet"],
+        ["7. Teacher Login Errors", c.get("login_errors", 0), "Teacher account(s) that failed to sign in to eLearning — check password"],
     ]
     _style_sheet(ws_sum, ["Metric / Category", "Count", "Action / Meaning"], summary_rows, "0E6B50", "0E6B50")
 
@@ -414,6 +425,18 @@ def write_master_excel(rec: dict[str, Any], program: str, run_date: str, out_pat
         "3B82F6",
     )
 
+    # Tab 7: 7_Login_Errors
+    _style_sheet(
+        wb.create_sheet("7_Login_Errors"),
+        ["Teacher ID", "Teacher Name", "Username", "Login Error Detail"],
+        [
+            [r["teacher_id"], r["teacher_name"], r["username"], r["error"]]
+            for r in rec.get("login_errors", [])
+        ],
+        "991B1B",
+        "DC2626",
+    )
+
     out_path.parent.mkdir(parents=True, exist_ok=True)
     wb.save(out_path)
     return out_path
@@ -434,6 +457,7 @@ def compute_changes_vs_baseline(rec: dict[str, Any], baseline_path: Path) -> dic
         r["its"] for bucket in ("behind", "ahead", "dues_pending", "synced_other") for r in rec[bucket]
     }
     failed = [r for r in rec["synced_other"] if r.get("category") == "Failed"]
+    login_errors = list(rec.get("login_errors") or [])
 
     if is_first_baseline:
         changes = {
@@ -444,6 +468,7 @@ def compute_changes_vs_baseline(rec: dict[str, Any], baseline_path: Path) -> dic
             "new_dues_pending": list(cur_dues.values()),
             "new_ahead": list(cur_ahead.values()),
             "failed": failed,
+            "login_errors": login_errors,
         }
     else:
         prev_portal_only = set(prev.get("portal_only_its") or [])
@@ -461,6 +486,7 @@ def compute_changes_vs_baseline(rec: dict[str, Any], baseline_path: Path) -> dic
             "new_dues_pending": [cur_dues[k] for k in sorted(set(cur_dues) - prev_dues)],
             "new_ahead": [cur_ahead[k] for k in sorted(set(cur_ahead) - prev_ahead)],
             "failed": failed,
+            "login_errors": login_errors,
         }
 
     # Persist updated baseline
@@ -482,7 +508,7 @@ def compute_changes_vs_baseline(rec: dict[str, Any], baseline_path: Path) -> dic
 
     has_changes = any(
         len(changes[k]) > 0
-        for k in ("new_portal_only", "removed_from_portal", "new_software_only", "new_dues_pending", "new_ahead", "failed")
+        for k in ("new_portal_only", "removed_from_portal", "new_software_only", "new_dues_pending", "new_ahead", "failed", "login_errors")
     )
     changes["has_changes"] = has_changes
     return changes
@@ -519,6 +545,7 @@ def send_changes_alert_email(
         )
 
     blocks = [
+        _sec("🔐 Teacher Login Errors", "#991b1b", [f"{r['teacher_name']} ({r['username']}): {r['error']}" for r in changes.get("login_errors", [])]),
         _sec("🔴 Newly Dues / Marhala Pending", "#b91c1c", [f"{r['name']} ({r['its']} · {r['class_name']})" for r in changes["new_dues_pending"]]),
         _sec("⚠️ Newly Ahead on eLearning", "#b45309", [f"{r['name']} ({r['its']}): Portal {r['portal_latest']} vs App {r['software_latest']}" for r in changes["new_ahead"]]),
         _sec("🆕 New on eLearning (Not in Software)", "#6d28d9", [f"{r['portal_name']} ({r['its']} · {r['teacher']})" for r in changes["new_portal_only"]]),
@@ -590,7 +617,7 @@ def main() -> int:
     sw_payload = json.loads(sw_path.read_text(encoding="utf-8"))
 
     pattern = args.audit_glob or str(ROOT / "state" / f"audit_{run_date}*.json")
-    audit_files = sorted(glob.glob(pattern))
+    audit_files = sorted(glob.glob(pattern, recursive=True))
     teacher_audits = [json.loads(Path(p).read_text(encoding="utf-8")) for p in audit_files]
     print(f"[*] Reconciling {sw_payload.get('student_count', 0)} software students against {len(teacher_audits)} portal audit file(s)...")
 
