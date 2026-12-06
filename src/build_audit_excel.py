@@ -621,6 +621,13 @@ def main() -> int:
     teacher_audits = [json.loads(Path(p).read_text(encoding="utf-8")) for p in audit_files]
     print(f"[*] Reconciling {sw_payload.get('student_count', 0)} software students against {len(teacher_audits)} portal audit file(s)...")
 
+    if not teacher_audits and not args.force_alert:
+        print(
+            "[WARN] 0 portal audit file(s) found (e.g. dry-run or browser did not run). "
+            "Skipping Excel & alert email to avoid a false 100% Software-Only report."
+        )
+        return 0
+
     rec = _reconcile(sw_payload, teacher_audits)
     out_path = args.output or (ROOT / "reports" / f"eLearning_Audit_{prog_slug}_{run_date}.xlsx")
     write_master_excel(rec, args.program, run_date, out_path)

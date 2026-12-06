@@ -265,6 +265,7 @@ jobs:
             --title "After-School Daily Evaluation Master Summary"
 
       - name: Build 8-Tab Reconciliation Excel & Login Error Alert
+        if: ${{ !inputs.dry_run }}
         env:
           SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
           SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
