@@ -68,6 +68,7 @@ jobs:
           echo '${{ secrets.PORTAL_AUTH_JSON }}' > state/auth.json
 
       - name: Run Daily Evaluation Script
+        id: run_bot
         if: steps.cutoff.outputs.should_run == 'true'
         env:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -81,8 +82,9 @@ jobs:
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           MARK_ABSENT: ${{ github.event_name == 'schedule' || inputs.mark_absent == true }}
         run: |
+          set -o pipefail
           chmod +x ./run_daily.sh
-          ./run_daily.sh
+          ./run_daily.sh 2>&1 | tee /tmp/run_daily.log
 
       - name: Upload Run Artifacts (Reports & Screenshots)
         if: always() && steps.cutoff.outputs.should_run == 'true'
@@ -94,3 +96,17 @@ jobs:
             screenshots/
             data/Daily_Evaluation.xlsx
           retention-days: 14
+
+      - name: Send Failure Alert Email
+        if: failure() || cancelled()
+        env:
+          SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+          SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        run: |
+          python3 -m src.send_failure_alert \
+            --program "Mukhayyam" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --job-status "Daily Evaluation Job=${{ job.status }}" \
+            --job-status "Evaluation Script=${{ steps.run_bot.outcome }}" \
+            --log-file /tmp/run_daily.log || true

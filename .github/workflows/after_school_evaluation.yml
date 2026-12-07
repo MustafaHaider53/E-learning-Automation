@@ -295,3 +295,35 @@ jobs:
             data/Daily_Evaluation_AfterSchool.xlsx
           retention-days: 14
 
+  notify-on-failure:
+    name: Send Failure Alert Email
+    needs: [fetch-and-discover, evaluate-teacher, consolidate-reports]
+    if: ${{ !inputs.dry_run && (needs.fetch-and-discover.result == 'failure' || needs.evaluate-teacher.result == 'failure' || needs.consolidate-reports.result == 'failure' || needs.fetch-and-discover.result == 'cancelled' || needs.evaluate-teacher.result == 'cancelled' || needs.consolidate-reports.result == 'cancelled') }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Download Any Teacher Reports & Screenshots
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: after-school-report-*
+          path: downloaded_reports/
+
+      - name: Email Instant Failure Alert
+        env:
+          SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+          SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        run: |
+          python3 -m src.send_failure_alert \
+            --program "After-School" \
+            --date "${{ needs.fetch-and-discover.outputs.run_date }}" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --job-status "Fetch Supabase Data=${{ needs.fetch-and-discover.result }}" \
+            --job-status "Teacher Portal Workers=${{ needs.evaluate-teacher.result }}" \
+            --job-status "Consolidate Master Report=${{ needs.consolidate-reports.result }}" \
+            --search-dir downloaded_reports || true
+
