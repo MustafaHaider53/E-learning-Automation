@@ -267,7 +267,7 @@ jobs:
             --title "Inter-School Daily Evaluation Master Summary"
 
       - name: Build 8-Tab Reconciliation Excel & Login Error Alert
-        if: ${{ !inputs.dry_run }}
+        if: ${{ always() && !inputs.dry_run }}
         env:
           SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
           SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
@@ -294,7 +294,7 @@ jobs:
   notify-on-failure:
     name: Send Failure Alert Email
     needs: [fetch-and-discover, evaluate-teacher, consolidate-reports]
-    if: ${{ !inputs.dry_run && (needs.fetch-and-discover.result == 'failure' || needs.evaluate-teacher.result == 'failure' || needs.consolidate-reports.result == 'failure' || needs.fetch-and-discover.result == 'cancelled' || needs.evaluate-teacher.result == 'cancelled' || needs.consolidate-reports.result == 'cancelled') }}
+    if: ${{ always() && !inputs.dry_run && (needs.fetch-and-discover.result == 'failure' || needs.evaluate-teacher.result == 'failure' || needs.consolidate-reports.result == 'failure' || needs.fetch-and-discover.result == 'cancelled' || needs.evaluate-teacher.result == 'cancelled' || needs.consolidate-reports.result == 'cancelled') }}
     runs-on: ubuntu-latest
 
     steps:

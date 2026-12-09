@@ -282,7 +282,7 @@ jobs:
             --title "MSB All-Programs Daily Evaluation Master Summary"
 
       - name: Build 8-Tab Unified Reconciliation Excel & Alert Email
-        if: ${{ !inputs.dry_run }}
+        if: ${{ always() && !inputs.dry_run }}
         env:
           SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
           SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
@@ -309,7 +309,7 @@ jobs:
   notify-on-failure:
     name: Send Failure Alert Email
     needs: [fetch-and-discover, evaluate-teacher, consolidate-reports]
-    if: ${{ !inputs.dry_run && (needs.fetch-and-discover.result == 'failure' || needs.evaluate-teacher.result == 'failure' || needs.consolidate-reports.result == 'failure' || needs.fetch-and-discover.result == 'cancelled' || needs.evaluate-teacher.result == 'cancelled' || needs.consolidate-reports.result == 'cancelled') }}
+    if: ${{ always() && !inputs.dry_run && (needs.fetch-and-discover.result == 'failure' || needs.evaluate-teacher.result == 'failure' || needs.consolidate-reports.result == 'failure' || needs.fetch-and-discover.result == 'cancelled' || needs.evaluate-teacher.result == 'cancelled' || needs.consolidate-reports.result == 'cancelled') }}
     runs-on: ubuntu-latest
 
     steps:
@@ -337,3 +337,4 @@ jobs:
             --job-status "Teacher Portal Workers=${{ needs.evaluate-teacher.result }}" \
             --job-status "Consolidate Master Report=${{ needs.consolidate-reports.result }}" \
             --search-dir downloaded_reports || true
+

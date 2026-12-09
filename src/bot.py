@@ -323,6 +323,21 @@ class Bot:
 
         return text
 
+    @staticmethod
+    def _read_wheel_text(loc) -> str:
+        """Safely read active wheel span even when eLearning marks both 'Select' and a Surah/Ayah as .selected."""
+        try:
+            texts = [t.strip() for t in loc.all_inner_texts() if t and t.strip()]
+        except Exception:
+            try:
+                return loc.first.inner_text().strip()
+            except Exception:
+                return ""
+        if not texts:
+            return ""
+        non_select = [t for t in texts if t.lower() != "select"]
+        return non_select[0] if non_select else texts[0]
+
     def _set_jadeed_ayah(self, frame: FrameLocator, target_ayah: int | str) -> int:
         def _check_modal():
             if frame.locator(".swal-modal, .swal-overlay--show-modal").count() > 0 or self.page.locator(".swal-modal, .swal-overlay--show-modal").count() > 0:
@@ -336,7 +351,7 @@ class Bot:
         btn_up = frame.locator(S.JADEED_AYAH_UP)
 
         target_ayah = int(target_ayah)
-        cur_text = cur_loc.inner_text().strip()
+        cur_text = self._read_wheel_text(cur_loc)
         if not cur_text.isdigit():
             _check_modal()
             try:
@@ -344,7 +359,7 @@ class Bot:
             except Exception:
                 _check_modal()
             self.page.wait_for_timeout(200)
-            cur_text = cur_loc.inner_text().strip()
+            cur_text = self._read_wheel_text(cur_loc)
             if not cur_text.isdigit():
                 _check_modal()
                 try:
@@ -352,7 +367,7 @@ class Bot:
                 except Exception:
                     _check_modal()
                 self.page.wait_for_timeout(200)
-                cur_text = cur_loc.inner_text().strip()
+                cur_text = self._read_wheel_text(cur_loc)
 
         last_valid_val = int(cur_text) if cur_text.isdigit() else 1
         no_change_count = 0
@@ -380,12 +395,12 @@ class Bot:
                 except Exception:
                     _check_modal()
                 self.page.wait_for_timeout(150)
-                cur_text = cur_loc.inner_text().strip()
+                cur_text = self._read_wheel_text(cur_loc)
                 if cur_text.isdigit():
                     last_valid_val = int(cur_text)
                 break
             self.page.wait_for_timeout(100)
-            cur_text = cur_loc.inner_text().strip()
+            cur_text = self._read_wheel_text(cur_loc)
             if cur_text == prev_text:
                 no_change_count += 1
                 if no_change_count >= 3:
@@ -418,7 +433,7 @@ class Bot:
 
         target_res = surahs.resolve(target_surah)
         if not target_res:
-            cur_text = cur_loc.inner_text().strip()
+            cur_text = self._read_wheel_text(cur_loc)
             res = surahs.resolve(cur_text)
             return (False, res[1] if res else cur_text, res[0] if res else 0)
 
@@ -426,7 +441,7 @@ class Bot:
         target_rank = syllabus.syllabus_rank(target_num, 1, nizam=nizam)
 
         def _get_cur_surah() -> tuple[int, str] | None:
-            txt = cur_loc.inner_text().strip()
+            txt = self._read_wheel_text(cur_loc)
             r = surahs.resolve(txt)
             return (r[0], r[1]) if r else None
 
@@ -441,7 +456,7 @@ class Bot:
         # Explore wheel in both directions (down and up) to find target or all available surahs
         # 1. Scan down
         no_change = 0
-        last_txt = cur_loc.inner_text().strip()
+        last_txt = self._read_wheel_text(cur_loc)
         for _ in range(25):
             _check_modal()
             try:
@@ -450,7 +465,7 @@ class Bot:
                 _check_modal()
                 break
             self.page.wait_for_timeout(180)
-            cur_txt = cur_loc.inner_text().strip()
+            cur_txt = self._read_wheel_text(cur_loc)
             info = _get_cur_surah()
             if info:
                 seen_surahs[info[0]] = info[1]
@@ -466,7 +481,7 @@ class Bot:
 
         # 2. Scan up (scroll back up past start towards the other end)
         no_change = 0
-        last_txt = cur_loc.inner_text().strip()
+        last_txt = self._read_wheel_text(cur_loc)
         for _ in range(50):
             _check_modal()
             try:
@@ -475,7 +490,7 @@ class Bot:
                 _check_modal()
                 break
             self.page.wait_for_timeout(180)
-            cur_txt = cur_loc.inner_text().strip()
+            cur_txt = self._read_wheel_text(cur_loc)
             info = _get_cur_surah()
             if info:
                 seen_surahs[info[0]] = info[1]
