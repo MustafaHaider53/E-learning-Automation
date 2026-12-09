@@ -6,6 +6,7 @@ and marks attendance (present / absent).
 from __future__ import annotations
 
 import os
+import random
 import sys
 import json
 import ssl
@@ -304,8 +305,8 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
             surah_data = last_entry.get("surahs") or {}
             surat_val = surah_data.get("name_en") or surah_data.get("number")
             ayah_val = last_entry.get("ayah_number")
-            # Default jadeed marks to first murajat marks or 8
-            jadeed_marks_val = marks_list[0] if marks_list else 8
+            # Never copy Murajat marks into Jadeed; always default Jadeed marks to 8 or 9
+            jadeed_marks_val = random.choice([8, 9])
         else:
             # Fallback to most recent historical Jadeed (from bulk map)
             # Enables the portal bot to advance if portal is behind the student's actual progress
@@ -314,7 +315,7 @@ def fetch_today_evaluations(target_date: Optional[str] = None) -> List[Dict[str,
                 surah_data = h.get("surahs") or {}
                 surat_val = surah_data.get("name_en") or surah_data.get("number")
                 ayah_val = h.get("ayah_number")
-                jadeed_marks_val = marks_list[0] if marks_list else 8
+                jadeed_marks_val = random.choice([8, 9])
 
         # Infer student Nizam ('old' vs 'new') from chronological Jadeed history + Murajat fallback
         st_seq = list(hist_surah_seq.get(st_id, []))

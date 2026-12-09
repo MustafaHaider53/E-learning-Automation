@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import random
 import re
 from pathlib import Path
 
@@ -752,6 +753,7 @@ class Bot:
                             lbl.first.click()
                             selected_juz_list.append(j_eval)
                             selected_juz_numbers.add(j_eval.juz)
+                            print(f"  ✅ Selected recited Juz {j_eval.juz} ({j_eval.marks if j_eval.marks is not None else 8}★)")
                             self.page.wait_for_timeout(350)
 
                             # If clicking this Juz satisfied the portal cycle and opened the rating screen, stop!
@@ -786,18 +788,19 @@ class Bot:
                     if not unselected:
                         break
 
-                    # Pick an unselected book
-                    cand_lbl, cand_for = unselected[0]
+                    # Pick a RANDOM unselected book (instead of always picking first book / Sipara 30)
+                    cand_lbl, cand_for = random.choice(unselected)
                     cand_lbl.scroll_into_view_if_needed()
                     cand_lbl.click()
                     self.page.wait_for_timeout(350)
 
                     try:
                         j_num = int(cand_for)
-                        def_mark = rec.murajaah[0].marks if rec.murajaah else 8
+                        rand_mark = random.choice([7, 8, 9])
                         if j_num not in selected_juz_numbers:
-                            selected_juz_list.append(JuzEvaluation(juz=j_num, marks=def_mark))
+                            selected_juz_list.append(JuzEvaluation(juz=j_num, marks=rand_mark))
                             selected_juz_numbers.add(j_num)
+                            print(f"  🎲 Auto-selected random Juz {j_num} ({rand_mark}★)")
                     except ValueError:
                         pass
 
@@ -966,7 +969,7 @@ class Bot:
                     print(f"  ℹ️ Target Surah '{rec.jadeed_surat}' not on wheel. Selected best available Surah '{actual_surah_name}' (Surah {actual_surah_no}). Advancing to max allowed Ayah...")
                     actual_ayah = self._set_jadeed_ayah(f, 999)
 
-                    j_mark = rec.jadeed_marks or 8
+                    j_mark = rec.jadeed_marks if (rec.jadeed_marks and rec.jadeed_marks >= 8) else random.choice([8, 9])
                     star = f.locator(S.JADEED_RATE_STAR.format(mark=j_mark))
                     if star.count() > 0:
                         star.first.scroll_into_view_if_needed()
@@ -979,11 +982,11 @@ class Bot:
                     self.page.wait_for_timeout(1000)
                     self._ensure_on_student_list()
 
-                    return f"DONE (Portal backward: advanced {actual_surah_name} to max Ayah {actual_ayah} towards target {rec.jadeed_surat} A:{rec.jadeed_ayah})"
+                    return f"DONE (Portal backward: advanced {actual_surah_name} to max Ayah {actual_ayah} [{j_mark}★] towards target {rec.jadeed_surat} A:{rec.jadeed_ayah})"
 
                 actual_ayah = self._set_jadeed_ayah(f, rec.jadeed_ayah)
 
-                j_mark = rec.jadeed_marks or 8
+                j_mark = rec.jadeed_marks if (rec.jadeed_marks and rec.jadeed_marks >= 8) else random.choice([8, 9])
                 star = f.locator(S.JADEED_RATE_STAR.format(mark=j_mark))
                 if star.count() > 0:
                     star.first.scroll_into_view_if_needed()
@@ -999,7 +1002,7 @@ class Bot:
                 self.page.wait_for_timeout(1000)
                 self._ensure_on_student_list()
 
-                return f"DONE (Jadeed updated to {actual_surah_name} Ayah {actual_ayah})"
+                return f"DONE (Jadeed updated to {actual_surah_name} Ayah {actual_ayah} [{j_mark}★])"
             except RuntimeError as e:
                 err_str = str(e)
                 if "marhala" in err_str.lower() or "ikhtebaar" in err_str.lower():

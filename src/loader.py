@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import csv
+import random
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -169,13 +170,13 @@ def load(path: Path, cfg: dict, default_date: str | None = None
                                 if not (mmin <= j_m <= mmax):
                                     errs.append(f"Jadeed marks {j_m} out of range ({mmin}-{mmax})")
                                 else:
-                                    rec.jadeed_marks = j_m
+                                    # Enforce minimum 8★ for Jadeed (never below 8)
+                                    rec.jadeed_marks = j_m if j_m >= 8 else random.choice([8, 9])
                             except ValueError:
                                 errs.append(f"Invalid Jadeed marks '{j_marks_raw}'")
-                        elif rec.murajaah:
-                            rec.jadeed_marks = rec.murajaah[0].marks
                         else:
-                            rec.jadeed_marks = 8  # fallback reasonable default
+                            # Never copy Murajat marks into Jadeed; default to 8 or 9
+                            rec.jadeed_marks = random.choice([8, 9])
         else:
             # Absent / Holiday / Uzur
             pass
