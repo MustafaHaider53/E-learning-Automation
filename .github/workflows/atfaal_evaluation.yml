@@ -94,7 +94,7 @@ jobs:
         id: discover
         if: steps.cutoff.outputs.should_run == 'true'
         env:
-          TEACHERS_JSON: ${{ secrets.ATFAAL_TEACHERS_JSON }}
+          TEACHERS_JSON: ${{ secrets.ALL_TEACHERS_JSON || secrets.ATFAAL_TEACHERS_JSON }}
           TEACHER_FILTER: ${{ inputs.teacher_id }}
         run: |
           python3 - << 'EOF'
@@ -102,7 +102,7 @@ jobs:
 
           raw = os.environ.get("TEACHERS_JSON", "").strip()
           if not raw:
-              print("::error::Secret ATFAAL_TEACHERS_JSON is empty or not configured.")
+              print("::error::Secret ALL_TEACHERS_JSON (or ATFAAL_TEACHERS_JSON) is empty or not configured.")
               sys.exit(1)
 
           teachers = json.loads(raw)
@@ -173,7 +173,7 @@ jobs:
 
       - name: Load Teacher Credentials Safely
         env:
-          TEACHERS_JSON: ${{ secrets.ATFAAL_TEACHERS_JSON }}
+          TEACHERS_JSON: ${{ secrets.ALL_TEACHERS_JSON || secrets.ATFAAL_TEACHERS_JSON }}
           CURRENT_TEACHER_IDX: ${{ matrix.teacher_idx }}
         run: |
           python3 - << 'EOF'
@@ -326,3 +326,4 @@ jobs:
             --job-status "Teacher Portal Workers=${{ needs.evaluate-teacher.result }}" \
             --job-status "Consolidate Master Report=${{ needs.consolidate-reports.result }}" \
             --search-dir downloaded_reports || true
+

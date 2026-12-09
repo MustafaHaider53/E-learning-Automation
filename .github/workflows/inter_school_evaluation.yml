@@ -1,9 +1,7 @@
 name: Inter-School Multi-Teacher Evaluation
 
 'on':
-  # Uncomment when ready to enable automatic daily schedule (with PKT cutoff guard):
-  # schedule:
-  #   - cron: '30 16 * * *' # 9:30 PM PKT (16:30 UTC)
+  # Triggered via Supabase pg_cron -> workflow_dispatch (or manually)
   workflow_dispatch:
     inputs:
       target_date:
@@ -21,13 +19,18 @@ name: Inter-School Multi-Teacher Evaluation
         required: false
         default: false
         type: boolean
+      mark_absent:
+        description: 'Mark absent students on portal (check only if finalizing evaluations for the day)'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   fetch-and-discover:
     name: Fetch Inter-School Supabase Data
     runs-on: ubuntu-latest
     outputs:
-      teachers: ${{ steps.discover.outputs.teachers }}
+      indices: ${{ steps.discover.outputs.indices }}
       run_date: ${{ steps.fetch.outputs.run_date }}
       should_run: ${{ steps.cutoff.outputs.should_run }}
 
@@ -43,7 +46,6 @@ jobs:
           pkt_now = datetime.now(timezone(timedelta(hours=5)))
           print(f"Current PKT time: {pkt_now.strftime('%Y-%m-%d %H:%M:%S')} | Event: {event}")
 
-          # If triggered by schedule but delayed past 11:30 PM PKT into the next day, abort safely
           if event == "schedule" and (pkt_now.hour < 18 or (pkt_now.hour == 23 and pkt_now.minute >= 30)):
               print("::warning::Scheduled run delayed outside safe evening PKT window. Skipping to avoid overwriting next day's portal entries.")
               should_run = "false"
@@ -90,7 +92,7 @@ jobs:
         id: discover
         if: steps.cutoff.outputs.should_run == 'true'
         env:
-          TEACHERS_JSON: ${{ secrets.INTER_SCHOOL_TEACHERS_JSON }}
+          TEACHERS_JSON: ${{ secrets.ALL_TEACHERS_JSON || secrets.INTER_SCHOOL_TEACHERS_JSON }}
           TEACHER_FILTER: ${{ inputs.teacher_id }}
         run: |
           python3 - << 'EOF'
@@ -98,31 +100,26 @@ jobs:
 
           raw = os.environ.get("TEACHERS_JSON", "").strip()
           if not raw:
-              print("::error::Secret INTER_SCHOOL_TEACHERS_JSON is empty or not configured.")
+              print("::error::Secret ALL_TEACHERS_JSON (or INTER_SCHOOL_TEACHERS_JSON) is empty or not configured.")
               sys.exit(1)
 
           teachers = json.loads(raw)
           t_filter = os.environ.get("TEACHER_FILTER", "").strip().lower()
 
-          # Mask all credentials and emit ONLY sanitized id/name into job outputs
-          matrix = []
-          for t in teachers:
-              pwd = str(t.get("password", ""))
-              if pwd:
-                  print(f"::add-mask::{pwd}")
-              tid = str(t["id"]).strip()
-              tname = str(t.get("name") or tid).strip()
+          indices = []
+          for idx, t in enumerate(teachers):
+              tid = str(t.get("id", "")).strip()
               if t_filter and tid.lower() != t_filter:
                   continue
-              matrix.append({"id": tid, "name": tname})
+              indices.append(str(idx))
 
-          if not matrix:
+          if not indices:
               print(f"::error::No matching teachers found (filter='{t_filter}').")
               sys.exit(1)
 
-          print(f"Discovered {len(matrix)} teacher worker(s): {[m['id'] for m in matrix]}")
+          print(f"Discovered {len(indices)} teacher worker(s) (indices: {','.join(indices)})")
           with open(os.environ["GITHUB_OUTPUT"], "a") as f:
-              f.write(f"teachers={json.dumps(matrix)}\n")
+              f.write(f"indices={','.join(indices)}\n")
           EOF
 
       - name: Upload Fetched Inter-School Data
@@ -130,18 +127,20 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: inter-school-data
-          path: data/Daily_Evaluation_InterSchool.xlsx
+          path: |
+            data/Daily_Evaluation_InterSchool.xlsx
+            state/software_roster_*.json
           retention-days: 7
 
   evaluate-teacher:
-    name: Evaluate (${{ matrix.teacher.name }})
+    name: Evaluate Teacher #${{ matrix.teacher_idx }}
     needs: fetch-and-discover
     if: needs.fetch-and-discover.outputs.should_run == 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        teacher: ${{ fromJson(needs.fetch-and-discover.outputs.teachers) }}
+        teacher_idx: ${{ fromJson(format('[{0}]', needs.fetch-and-discover.outputs.indices)) }}
 
     steps:
       - name: Checkout Code
@@ -166,37 +165,44 @@ jobs:
         uses: actions/download-artifact@v4
         with:
           name: inter-school-data
-          path: data/
+          path: .
 
       - name: Load Teacher Credentials Safely
         env:
-          TEACHERS_JSON: ${{ secrets.INTER_SCHOOL_TEACHERS_JSON }}
-          CURRENT_TEACHER_ID: ${{ matrix.teacher.id }}
+          TEACHERS_JSON: ${{ secrets.ALL_TEACHERS_JSON || secrets.INTER_SCHOOL_TEACHERS_JSON }}
+          CURRENT_TEACHER_IDX: ${{ matrix.teacher_idx }}
         run: |
           python3 - << 'EOF'
           import json, os, sys
 
           teachers = json.loads(os.environ["TEACHERS_JSON"])
-          tid = os.environ["CURRENT_TEACHER_ID"]
-          match = next((t for t in teachers if str(t["id"]).strip() == tid), None)
-          if not match:
-              print(f"::error::Credentials not found for teacher id '{tid}'.")
+          idx = int(os.environ["CURRENT_TEACHER_IDX"])
+          if not (0 <= idx < len(teachers)):
+              print(f"::error::Invalid teacher index '{idx}'.")
               sys.exit(1)
+          match = teachers[idx]
 
+          tid = str(match["id"]).strip()
+          tname = str(match.get("name") or tid).strip()
           uname = str(match["username"]).strip()
           pwd = str(match["password"]).strip()
           print(f"::add-mask::{uname}")
           print(f"::add-mask::{pwd}")
+          print(f"Loaded worker #{idx}: {tname} ({tid})")
 
           with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"TEACHER_ID={tid}\n")
+              f.write(f"TEACHER_NAME={tname}\n")
               f.write(f"SITE_USERNAME={uname}\n")
               f.write(f"SITE_PASSWORD={pwd}\n")
           EOF
 
-      - name: Run Portal Automation for ${{ matrix.teacher.name }}
+      - name: Run Portal Automation for Teacher #${{ matrix.teacher_idx }}
         env:
           CI: "true"
           DRY_RUN: ${{ inputs.dry_run }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          MARK_ABSENT: ${{ github.event_name == 'schedule' || inputs.mark_absent == true }}
         run: |
           EXTRA_ARGS=""
           if [ "$DRY_RUN" = "true" ]; then
@@ -205,8 +211,8 @@ jobs:
           python -m src.main \
             --file data/Daily_Evaluation_InterSchool.xlsx \
             --date "${{ needs.fetch-and-discover.outputs.run_date }}" \
-            --teacher-id "${{ matrix.teacher.id }}" \
-            --teacher-name "${{ matrix.teacher.name }}" \
+            --teacher-id "$TEACHER_ID" \
+            --teacher-name "$TEACHER_NAME" \
             --filter-by-portal-roster \
             $EXTRA_ARGS
 
@@ -214,15 +220,16 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: inter-school-report-${{ matrix.teacher.id }}
+          name: inter-school-report-t${{ matrix.teacher_idx }}
           path: |
             reports/
             screenshots/
+            state/audit_*.json
           if-no-files-found: ignore
           retention-days: 14
 
   consolidate-reports:
-    name: Consolidate Master Inter-School Report
+    name: Consolidate Master School Report
     needs: [fetch-and-discover, evaluate-teacher]
     if: always() && needs.fetch-and-discover.outputs.should_run == 'true'
     runs-on: ubuntu-latest
@@ -236,14 +243,14 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install openpyxl
-        run: pip install openpyxl
+      - name: Install Minimal Dependencies
+        run: pip install openpyxl python-dotenv
 
       - name: Download Shared Data
         uses: actions/download-artifact@v4
         with:
           name: inter-school-data
-          path: data/
+          path: .
 
       - name: Download All Teacher Reports
         uses: actions/download-artifact@v4
@@ -259,6 +266,21 @@ jobs:
             --output "reports/master_report_${{ needs.fetch-and-discover.outputs.run_date }}.csv" \
             --title "Inter-School Daily Evaluation Master Summary"
 
+      - name: Build 8-Tab Reconciliation Excel & Login Error Alert
+        if: ${{ !inputs.dry_run }}
+        env:
+          SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+          SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        run: |
+          RUN_DATE="${{ needs.fetch-and-discover.outputs.run_date }}"
+          python -m src.build_audit_excel \
+            --program Inter-School \
+            --date "$RUN_DATE" \
+            --software-snapshot "state/software_roster_${RUN_DATE}.json" \
+            --audit-glob "downloaded_reports/**/audit_${RUN_DATE}*.json" \
+            --send-alert || true
+
       - name: Upload Consolidated Master Report
         if: always()
         uses: actions/upload-artifact@v4
@@ -268,3 +290,35 @@ jobs:
             reports/
             data/Daily_Evaluation_InterSchool.xlsx
           retention-days: 14
+
+  notify-on-failure:
+    name: Send Failure Alert Email
+    needs: [fetch-and-discover, evaluate-teacher, consolidate-reports]
+    if: ${{ !inputs.dry_run && (needs.fetch-and-discover.result == 'failure' || needs.evaluate-teacher.result == 'failure' || needs.consolidate-reports.result == 'failure' || needs.fetch-and-discover.result == 'cancelled' || needs.evaluate-teacher.result == 'cancelled' || needs.consolidate-reports.result == 'cancelled') }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Download Any Teacher Reports & Screenshots
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: inter-school-report-*
+          path: downloaded_reports/
+
+      - name: Email Instant Failure Alert
+        env:
+          SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+          SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        run: |
+          python3 -m src.send_failure_alert \
+            --program "Inter-School" \
+            --date "${{ needs.fetch-and-discover.outputs.run_date }}" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
+            --job-status "Fetch Supabase Data=${{ needs.fetch-and-discover.result }}" \
+            --job-status "Teacher Portal Workers=${{ needs.evaluate-teacher.result }}" \
+            --job-status "Consolidate Master Report=${{ needs.consolidate-reports.result }}" \
+            --search-dir downloaded_reports || true

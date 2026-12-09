@@ -1,10 +1,26 @@
 name: Daily Quran Evaluation
 
 'on':
-  # Scheduled daily Mon–Sat at 9:30 PM PKT (16:30 UTC) via Supabase pg_cron -> workflow_dispatch
-  # (GitHub's native cron schedule was removed because it delayed runs by 6-21 hours past midnight)
-  workflow_dispatch: # Triggered by Supabase pg_cron or manually from GitHub Actions tab
+  # Scheduled Mon–Sat at 9:30 PM PKT (16:30 UTC) via Supabase pg_cron -> workflow_dispatch
+  # Checks ALL active teachers in ALL_TEACHERS_JSON across every Mukhayyam student
+  # (falls back cleanly to SITE_USERNAME / SITE_PASSWORD if ALL_TEACHERS_JSON is not set yet).
+  workflow_dispatch:
     inputs:
+      target_date:
+        description: 'Target date YYYY-MM-DD (leave empty for today in PKT)'
+        required: false
+        default: ''
+        type: string
+      teacher_id:
+        description: 'Optional: run only one teacher ID (leave empty for all teachers)'
+        required: false
+        default: ''
+        type: string
+      dry_run:
+        description: 'Dry run only (validate Supabase data without opening browser)'
+        required: false
+        default: false
+        type: boolean
       mark_absent:
         description: 'Mark absent students on portal (check only if finalizing evaluations for the day)'
         required: false
@@ -12,9 +28,13 @@ name: Daily Quran Evaluation
         type: boolean
 
 jobs:
-  run-daily-evaluations:
-    name: Execute Daily Evaluations
+  fetch-and-discover:
+    name: Fetch Mukhayyam Supabase Data
     runs-on: ubuntu-latest
+    outputs:
+      indices: ${{ steps.discover.outputs.indices }}
+      run_date: ${{ steps.fetch.outputs.run_date }}
+      should_run: ${{ steps.cutoff.outputs.should_run }}
 
     steps:
       - name: PKT Schedule Cutoff Guard
@@ -28,9 +48,8 @@ jobs:
           pkt_now = datetime.now(timezone(timedelta(hours=5)))
           print(f"Current PKT time: {pkt_now.strftime('%Y-%m-%d %H:%M:%S')} | Event: {event}")
 
-          # If GitHub delays a scheduled run past 11:30 PM PKT into the next morning, abort safely
           if event == "schedule" and (pkt_now.hour < 18 or (pkt_now.hour == 23 and pkt_now.minute >= 30)):
-              print("::warning::GitHub delayed this scheduled run outside the safe evening PKT window. Skipping so we do not mark next morning's students absent.")
+              print("::warning::GitHub delayed this scheduled run outside the safe evening PKT window. Skipping.")
               should_run = "false"
           else:
               should_run = "true"
@@ -50,55 +69,260 @@ jobs:
           python-version: '3.11'
           cache: 'pip'
 
-      - name: Install Python Dependencies
+      - name: Install Minimal Dependencies
         if: steps.cutoff.outputs.should_run == 'true'
+        run: pip install openpyxl
+
+      - name: Fetch Evaluations from Mukhayyam Supabase
+        id: fetch
+        if: steps.cutoff.outputs.should_run == 'true'
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          TARGET_DATE: ${{ inputs.target_date }}
+        run: |
+          if [ -n "$TARGET_DATE" ]; then
+            RUN_DATE="$TARGET_DATE"
+            python -m src.fetch_supabase_daily --dynamic-roster --date "$TARGET_DATE" --output data/Daily_Evaluation.xlsx
+          else
+            RUN_DATE=$(python3 -c "from datetime import datetime, timezone, timedelta; print(datetime.now(timezone(timedelta(hours=5))).strftime('%Y-%m-%d'))")
+            python -m src.fetch_supabase_daily --dynamic-roster --date "$RUN_DATE" --output data/Daily_Evaluation.xlsx
+          fi
+          echo "run_date=$RUN_DATE" >> "$GITHUB_OUTPUT"
+
+      - name: Discover Active Teachers Matrix
+        id: discover
+        if: steps.cutoff.outputs.should_run == 'true'
+        env:
+          TEACHERS_JSON: ${{ secrets.ALL_TEACHERS_JSON }}
+          TEACHER_FILTER: ${{ inputs.teacher_id }}
+        run: |
+          python3 - << 'EOF'
+          import json, os, sys
+
+          raw = os.environ.get("TEACHERS_JSON", "").strip()
+          if not raw:
+              # Fallback to single primary account (SITE_USERNAME / SITE_PASSWORD)
+              print("ALL_TEACHERS_JSON not set — falling back to primary Mukhayyam teacher account (index 0).")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+                  f.write("indices=0\n")
+              sys.exit(0)
+
+          teachers = json.loads(raw)
+          t_filter = os.environ.get("TEACHER_FILTER", "").strip().lower()
+
+          indices = []
+          for idx, t in enumerate(teachers):
+              tid = str(t.get("id", "")).strip()
+              if t_filter and tid.lower() != t_filter:
+                  continue
+              indices.append(str(idx))
+
+          if not indices:
+              print(f"::error::No matching teachers found (filter='{t_filter}').")
+              sys.exit(1)
+
+          print(f"Discovered {len(indices)} teacher worker(s) across ALL programs (indices: {','.join(indices)})")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"indices={','.join(indices)}\n")
+          EOF
+
+      - name: Upload Fetched Mukhayyam Data
+        if: steps.cutoff.outputs.should_run == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: mukhayyam-data
+          path: |
+            data/Daily_Evaluation.xlsx
+            state/software_roster_*.json
+          retention-days: 7
+
+  evaluate-teacher:
+    name: Evaluate Teacher #${{ matrix.teacher_idx }}
+    needs: fetch-and-discover
+    if: needs.fetch-and-discover.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        teacher_idx: ${{ fromJson(format('[{0}]', needs.fetch-and-discover.outputs.indices)) }}
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+
+      - name: Install Python Dependencies
         run: |
           pip install --upgrade pip
           pip install -r requirements.txt
 
       - name: Install Playwright & Linux Browser Dependencies
-        if: steps.cutoff.outputs.should_run == 'true'
-        run: |
-          playwright install chromium --with-deps
+        if: ${{ !inputs.dry_run }}
+        run: playwright install chromium --with-deps
 
-      - name: Restore Portal Login Session
-        if: steps.cutoff.outputs.should_run == 'true'
-        run: |
-          mkdir -p state
-          echo '${{ secrets.PORTAL_AUTH_JSON }}' > state/auth.json
+      - name: Download Shared Mukhayyam Evaluation File
+        uses: actions/download-artifact@v4
+        with:
+          name: mukhayyam-data
+          path: .
 
-      - name: Run Daily Evaluation Script
-        id: run_bot
-        if: steps.cutoff.outputs.should_run == 'true'
+      - name: Load Teacher Credentials Safely
         env:
-          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
-          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
-          SITE_USERNAME: ${{ secrets.SITE_USERNAME }}
-          SITE_PASSWORD: ${{ secrets.SITE_PASSWORD }}
-          SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
-          SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
-          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+          TEACHERS_JSON: ${{ secrets.ALL_TEACHERS_JSON }}
+          FALLBACK_USER: ${{ secrets.SITE_USERNAME }}
+          FALLBACK_PASS: ${{ secrets.SITE_PASSWORD }}
+          CURRENT_TEACHER_IDX: ${{ matrix.teacher_idx }}
+        run: |
+          python3 - << 'EOF'
+          import json, os, sys
+
+          raw = os.environ.get("TEACHERS_JSON", "").strip()
+          if raw:
+              teachers = json.loads(raw)
+              idx = int(os.environ["CURRENT_TEACHER_IDX"])
+              if not (0 <= idx < len(teachers)):
+                  print(f"::error::Invalid teacher index '{idx}'.")
+                  sys.exit(1)
+              match = teachers[idx]
+              tid = str(match["id"]).strip()
+              tname = str(match.get("name") or tid).strip()
+              uname = str(match["username"]).strip()
+              pwd = str(match["password"]).strip()
+          else:
+              tid = "main"
+              tname = "Mustafa Haider Sabun"
+              uname = os.environ.get("FALLBACK_USER", "").strip()
+              pwd = os.environ.get("FALLBACK_PASS", "").strip()
+
+          print(f"::add-mask::{uname}")
+          print(f"::add-mask::{pwd}")
+          print(f"Loaded worker #{os.environ['CURRENT_TEACHER_IDX']}: {tname} ({tid})")
+
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"TEACHER_ID={tid}\n")
+              f.write(f"TEACHER_NAME={tname}\n")
+              f.write(f"SITE_USERNAME={uname}\n")
+              f.write(f"SITE_PASSWORD={pwd}\n")
+          EOF
+
+      - name: Run Portal Automation for Teacher #${{ matrix.teacher_idx }}
+        env:
           CI: "true"
+          DRY_RUN: ${{ inputs.dry_run }}
           GITHUB_EVENT_NAME: ${{ github.event_name }}
           MARK_ABSENT: ${{ github.event_name == 'schedule' || inputs.mark_absent == true }}
         run: |
-          set -o pipefail
-          chmod +x ./run_daily.sh
-          ./run_daily.sh 2>&1 | tee /tmp/run_daily.log
+          EXTRA_ARGS=""
+          if [ "$DRY_RUN" = "true" ]; then
+            EXTRA_ARGS="--dry-run"
+          fi
+          python -m src.main \
+            --file data/Daily_Evaluation.xlsx \
+            --date "${{ needs.fetch-and-discover.outputs.run_date }}" \
+            --teacher-id "$TEACHER_ID" \
+            --teacher-name "$TEACHER_NAME" \
+            --filter-by-portal-roster \
+            $EXTRA_ARGS
 
-      - name: Upload Run Artifacts (Reports & Screenshots)
-        if: always() && steps.cutoff.outputs.should_run == 'true'
+      - name: Upload Teacher Report & Screenshots
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: daily-run-${{ github.run_id }}
+          name: mukhayyam-report-t${{ matrix.teacher_idx }}
           path: |
             reports/
             screenshots/
+            state/audit_*.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+  consolidate-reports:
+    name: Consolidate Master School Report
+    needs: [fetch-and-discover, evaluate-teacher]
+    if: always() && needs.fetch-and-discover.outputs.should_run == 'true'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Minimal Dependencies
+        run: pip install openpyxl python-dotenv
+
+      - name: Download Shared Data
+        uses: actions/download-artifact@v4
+        with:
+          name: mukhayyam-data
+          path: .
+
+      - name: Download All Teacher Reports
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mukhayyam-report-*
+          path: downloaded_reports/
+
+      - name: Merge Per-Teacher Reports
+        run: |
+          python -m src.merge_reports \
+            --input-dir downloaded_reports \
+            --master-excel data/Daily_Evaluation.xlsx \
+            --output "reports/master_report_${{ needs.fetch-and-discover.outputs.run_date }}.csv" \
+            --title "Mukhayyam Daily Evaluation Master Summary"
+
+      - name: Build 8-Tab Reconciliation Excel & Login Error Alert
+        if: ${{ !inputs.dry_run }}
+        env:
+          SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
+          SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
+          ALERT_EMAIL: ${{ secrets.ALERT_EMAIL }}
+        run: |
+          RUN_DATE="${{ needs.fetch-and-discover.outputs.run_date }}"
+          python -m src.build_audit_excel \
+            --program Mukhayyam \
+            --date "$RUN_DATE" \
+            --software-snapshot "state/software_roster_${RUN_DATE}.json" \
+            --audit-glob "downloaded_reports/**/audit_${RUN_DATE}*.json" \
+            --send-alert || true
+
+      - name: Upload Consolidated Master Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mukhayyam-master-report-${{ github.run_id }}
+          path: |
+            reports/
             data/Daily_Evaluation.xlsx
           retention-days: 14
 
-      - name: Send Failure Alert Email
-        if: failure() || cancelled()
+  notify-on-failure:
+    name: Send Failure Alert Email
+    needs: [fetch-and-discover, evaluate-teacher, consolidate-reports]
+    if: ${{ !inputs.dry_run && (needs.fetch-and-discover.result == 'failure' || needs.evaluate-teacher.result == 'failure' || needs.consolidate-reports.result == 'failure' || needs.fetch-and-discover.result == 'cancelled' || needs.evaluate-teacher.result == 'cancelled' || needs.consolidate-reports.result == 'cancelled') }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Download Any Teacher Reports & Screenshots
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mukhayyam-report-*
+          path: downloaded_reports/
+
+      - name: Email Instant Failure Alert
         env:
           SENDER_EMAIL: ${{ secrets.SENDER_EMAIL }}
           SENDER_PASSWORD: ${{ secrets.SENDER_PASSWORD }}
@@ -106,7 +330,9 @@ jobs:
         run: |
           python3 -m src.send_failure_alert \
             --program "Mukhayyam" \
+            --date "${{ needs.fetch-and-discover.outputs.run_date }}" \
             --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}" \
-            --job-status "Daily Evaluation Job=${{ job.status }}" \
-            --job-status "Evaluation Script=${{ steps.run_bot.outcome }}" \
-            --log-file /tmp/run_daily.log || true
+            --job-status "Fetch Supabase Data=${{ needs.fetch-and-discover.result }}" \
+            --job-status "Teacher Portal Workers=${{ needs.evaluate-teacher.result }}" \
+            --job-status "Consolidate Master Report=${{ needs.consolidate-reports.result }}" \
+            --search-dir downloaded_reports || true
