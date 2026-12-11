@@ -49,9 +49,9 @@ ALIASES: dict[str, int] = {
     "zariyat": 51, "dhariyat": 51, "toor": 52, "tur": 52,
     "najm": 53, "najam": 53, "an-najm": 53, "al-najm": 53,
     "qamar": 54, "al-qamar": 54, "rehman": 55, "waqia": 56,
-    "mujadila": 58, "mujadilah": 58, "hashr": 59, "mumtahina": 60, "mumtahanah": 60,
+    "mujadila": 58, "mujadilah": 58, "hashr": 59, "mumtahina": 60, "mumtahana": 60, "mumtahanah": 60,
     "jumua": 62, "jumma": 62, "munafiqoon": 63, "taghabun": 64, "talaq": 65, "tahreem": 66,
-    "tahrim": 66, "mulk": 67, "qalam": 68, "haaqqa": 69, "haqqah": 69, "maarij": 70,
+    "tahrim": 66, "mulk": 67, "qalam": 68, "haqqa": 69, "haaqqa": 69, "haqqah": 69, "maarij": 70,
     "nooh": 71, "muzammil": 73, "muddassir": 74, "muddaththir": 74, "qiyamah": 75, "dahr": 76,
     "insan": 76, "mursalat": 77, "naba": 78, "nazi'at": 79, "naziat": 79, "abas": 80,
     "takweer": 81, "takwir": 81, "mutaffifeen": 83, "mutaffifin": 83, "inshiqaq": 84, "burooj": 85,
@@ -70,11 +70,54 @@ ALIASES: dict[str, int] = {
 def norm(s: str) -> str:
     """Normalize a surah name for robust comparison across diacritics, macrons, and glitches."""
     s = str(s or "").strip()
-    # Map portal ASP.NET question-mark encoding glitches to correct Surah names
-    s = s.lower().replace("?alaq", "talaq").replace("?ashr", "hashr").replace("?ur", "tur").replace("?ujurat", "hujurat")
-    # Unicode NFKD decomposition: separates base letters from macrons/dots (e.g. Ṭ -> T + dot, ā -> a + macron)
+    # Unicode NFKD decomposition FIRST so macrons (ū/ā/ī) become ASCII while '?' stays intact
     s = unicodedata.normalize("NFKD", s)
     s = s.encode("ascii", "ignore").decode("ascii").lower()
+    # Map known portal ASP.NET question-mark encoding glitches (where ḥ/ṣ/ṭ/ḍ/ẓ/ʿ/ʾ become '?')
+    for glitch, fixed in (
+        ("qa?a?", "qasas"),
+        ("?alaq", "talaq"),
+        ("?ashr", "hashr"),
+        ("?ur", "tur"),
+        ("?ujurat", "hujurat"),
+        ("?aqqa", "haqqa"),
+        ("?adid", "hadid"),
+        ("?aha", "taha"),
+        ("fu??ilat", "fussilat"),
+        ("?affat", "saffat"),
+        ("?aff", "saff"),
+        ("?ariq", "tariq"),
+        ("?ajj", "hajj"),
+        ("?ijr", "hijr"),
+        ("?u?a", "duha"),
+        ("?uha", "duha"),
+        ("du?a", "duha"),
+        ("na?r", "nasr"),
+        ("na?l", "nahl"),
+        ("fat?", "fath"),
+        ("shar?", "sharh"),
+        ("ikhla?", "ikhlas"),
+        ("mu?ammed", "muhammad"),
+        ("mu?ammad", "muhammad"),
+        ("mumta?an", "mumtahan"),
+        ("ta?rim", "tahrim"),
+        ("a?qaf", "ahqaf"),
+        ("a?raf", "araf"),
+        ("an?am", "anam"),
+        ("ra?d", "rad"),
+        ("waqi?", "waqi"),
+        ("isra?", "isra"),
+        ("nisa?", "nisa"),
+        ("?imran", "imran"),
+    ):
+        s = s.replace(glitch, fixed)
+    # Exact short tokens where '?' replaces final/initial emphatic letter (Nūḥ -> nu?, Ṣād -> ?ad, al-ʿAṣr -> ?a?r)
+    if re.search(r"(?:^|\s|-)nu\?$", s):
+        s = re.sub(r"nu\?$", "nuh", s)
+    if re.search(r"(?:^|\s|-)\?ad$", s):
+        s = re.sub(r"\?ad$", "sad", s)
+    if re.search(r"(?:^|\s|-)(?:\?a\?r|\?asr|a\?r)$", s):
+        s = re.sub(r"(?:\?a\?r|\?asr|a\?r)$", "asr", s)
     # Strip any remaining non-alphanumeric chars
     s = re.sub(r"[^a-z0-9 ]", "", s).strip()
     s = re.sub(r"^(surah|surat|sura)\s*", "", s)
@@ -97,6 +140,29 @@ for _alias, _n in ALIASES.items():
     _INDEX[norm(_alias)] = _n
 
 
+def _resolve_with_qmark_wildcard(raw: str) -> tuple[int, str, int] | None:
+    """When ASP.NET corrupts emphatic Arabic letters (ḥ/ṣ/ṭ/ḍ/ẓ/ʿ/ʾ) into '?',
+    match '?' specifically against [hstdz]? instead of letting fuzzy matching pick wrong Surahs.
+    """
+    if "?" not in raw:
+        return None
+    s = unicodedata.normalize("NFKD", raw).encode("ascii", "ignore").decode("ascii").lower()
+    s = re.sub(r"[^a-z0-9 ?]", "", s).strip()
+    s = re.sub(r"^(surah|surat|sura)\s*", "", s).replace(" ", "")
+    for pfx in ("al", "an", "at", "ash", "az", "ad", "adh", "as", "ar", "aal"):
+        if s.startswith(pfx) and len(s) > len(pfx) + 2:
+            s = s[len(pfx):]
+            break
+    if "?" not in s:
+        return None
+    pat = "^" + re.escape(s).replace(r"\?", "[hstdz]?") + "$"
+    rx = re.compile(pat)
+    hits = sorted({num for k, num in _INDEX.items() if rx.match(k)})
+    if len(hits) == 1:
+        return SURAHS[hits[0] - 1]
+    return None
+
+
 def resolve(value: str | int) -> tuple[int, str, int] | None:
     """Return (number, canonical_name, ayat_count) or None. Accepts number or name."""
     s = str(value).strip()
@@ -105,9 +171,15 @@ def resolve(value: str | int) -> tuple[int, str, int] | None:
     if s.isdigit():
         n = int(s)
         return SURAHS[n - 1] if 1 <= n <= 114 else None
+    # Distinguish eLearning's 'al-?Alaq' (96, uppercase A after ʿayn) from 'al-?alaq' (65, ṭalāq)
+    if re.search(r"\?Alaq\b", s):
+        return SURAHS[96 - 1]
     key = norm(s)
     if key in _INDEX:
         return SURAHS[_INDEX[key] - 1]
+    wc = _resolve_with_qmark_wildcard(s)
+    if wc:
+        return wc
     match = difflib.get_close_matches(key, _INDEX.keys(), n=1, cutoff=0.75)
     return SURAHS[_INDEX[match[0]] - 1] if match else None
 
